@@ -1437,3 +1437,20 @@ body {
   border-color: #c084fc;
   color: #ffffff;
 }
+
+.badge-port {
+  display: inline-flex;
+  align-items: center;
+}
+.badge-port input {
+  box-sizing: content-box;
+  width: 5ch;
+  border: 0;
+  border-radius: 2px;
+  padding: 1px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.badge-port input:hover { text-decoration: underline dotted; }
+.badge-port input:focus { outline: 1px solid currentColor; background: #171b23; }

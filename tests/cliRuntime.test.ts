@@ -1,3 +1,4 @@
+import { CLI_IDS as installedCliFixtures } from '../src/shared/cli.js';
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -93,13 +94,17 @@ describe('CLI permissions and registration', () => {
       '/Users/alex/Library/Keychains/work.keychain',
     ]);
   });
-  it('keeps native configuration read-only during model discovery', () => {
+  it('keeps native configuration read-only and denies conversation reads during catalog discovery', () => {
     const standard = macSandboxProfile('/bin/tool', { cwd: '/scratch', allowCommands: false, allowProjectEditing: false }, '/scratch', ['/Users/test/.codex']);
-    const discovery = macSandboxProfile('/bin/tool', { cwd: '/scratch', allowCommands: false, allowProjectEditing: false }, '/scratch', ['/Users/test/.codex'], 58420, [], [], [], true);
+    const history = ['/Users/test/.codex/sessions', '/Users/test/.codex/archived_sessions'];
+    const discovery = macSandboxProfile('/bin/tool', { cwd: '/scratch', allowCommands: false, allowProjectEditing: false },
+      '/scratch', ['/Users/test/.codex'], 58420, [], [], [], true, history);
     expect(standard).toContain('(deny file-read-data (regex #"/(config\\.toml');
     expect(discovery).not.toContain('(deny file-read-data (regex #"/(config\\.toml');
     expect(discovery).toContain('(deny file-write* (regex #"/(config\\.toml');
     expect(discovery).toContain('(deny process-exec');
+    expect(discovery).toContain('(deny file-read-data (subpath "/Users/test/.codex/sessions") (subpath "/Users/test/.codex/archived_sessions"))');
+    expect(standard).not.toContain('(deny file-read-data (subpath "/Users/test/.codex/sessions")');
   });
 });
 
@@ -128,7 +133,7 @@ describe('CLI model discovery', () => {
     ]);
   });
   it('reports Claude model discovery as unsupported without invoking a model request', async () => {
-    await expect(new CliRuntimeManager().discoverModels('cli_claude_code')).resolves.toMatchObject({ provider: 'cli_claude_code', state: 'unsupported', models: [] });
+    await expect(new CliRuntimeManager(installedCliFixtures).discoverModels('cli_claude_code')).resolves.toMatchObject({ provider: 'cli_claude_code', state: 'unsupported', models: [] });
   });
 });
 
@@ -204,7 +209,7 @@ describe('CLI connection checks', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tg-cli-probe-'));
     const binary = path.join(root, 'claude');
     fs.writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "--help" ]; then echo --output-format; exit 0; fi\nif [ "$1" = "--safe-mode" ] && [ "$2" = "--version" ]; then exit ${supported ? 0 : 1}; fi\nexit 2\n`, { mode: 0o700 });
-    const runtime = new CliRuntimeManager();
+    const runtime = new CliRuntimeManager(installedCliFixtures);
     runtime.setConfig({ services: { cli_claude_code: { ...defaultCliService(), executablePath: binary } }, workspaces: [] });
     try {
       const status = await runtime.probe('cli_claude_code');
@@ -212,15 +217,27 @@ describe('CLI connection checks', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
-  it('reports a missing executable even when called directly through a route', async () => {
+  it('requires an installed recipe before native discovery, probing or execution', async () => {
     const runtime = new CliRuntimeManager();
+    expect(runtime.available('cli_codex')).toBe(false);
+    await expect(runtime.probe('cli_codex')).rejects.toThrow('Download the CLI recipe');
+    await expect(runtime.discoverModels('cli_codex')).rejects.toThrow('Download the CLI recipe');
+    await expect(runtime.execute('cli_codex', 'x', { reqId: 'test', conversationKey: 'test' })).rejects.toThrow('Download the CLI recipe');
+    runtime.setInstalledAdapters(['cli_claude_code']);
+    await expect(runtime.discoverModels('cli_claude_code')).resolves.toMatchObject({ state: 'unsupported' });
+    runtime.setInstalledAdapters([]);
+    await expect(runtime.discoverModels('cli_claude_code')).rejects.toThrow('Download the CLI recipe');
+  });
+
+  it('reports a missing executable even when called directly through a route', async () => {
+    const runtime = new CliRuntimeManager(installedCliFixtures);
     runtime.setConfig({ services: { cli_codex: { ...defaultCliService(), executablePath: '/nonexistent/transgentic-cli-test' } }, workspaces: [] });
     await expect(runtime.execute('cli_codex', 'x', { reqId: 'missing-test', conversationKey: 'missing-test' })).rejects.toThrow('not installed');
     expect(runtime.getState().statuses.cli_codex?.state).toBe('missing');
   });
 
   it('tests enabled services with isolated answer-only conversations', async () => {
-    const runtime = new CliRuntimeManager();
+    const runtime = new CliRuntimeManager(installedCliFixtures);
     vi.spyOn(runtime, 'probe').mockResolvedValue({ provider: 'cli_codex', state: 'available' });
     const execute = vi.spyOn(runtime, 'execute').mockResolvedValue({ text: 'Transgentic connection ready.' });
     await runtime.testEnabledConnections(['cli_codex', 'cli_grok', 'cli_codex']);
@@ -235,7 +252,7 @@ describe('CLI connection checks', () => {
   });
 
   it('continues checking other enabled services if one fails', async () => {
-    const runtime = new CliRuntimeManager();
+    const runtime = new CliRuntimeManager(installedCliFixtures);
     vi.spyOn(runtime, 'probe').mockResolvedValue({ provider: 'cli_codex', state: 'available' });
     const execute = vi.spyOn(runtime, 'execute')
       .mockRejectedValueOnce(new Error('not signed in'))

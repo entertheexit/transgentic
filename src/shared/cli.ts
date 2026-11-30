@@ -32,7 +32,7 @@ export interface CliStatus {
 export interface CliModelOption { id: string; name: string; efforts?: string[] }
 export interface CliModelDiscovery {
   provider: CliProviderId;
-  state: 'available' | 'unsupported' | 'error';
+  state: 'available' | 'unverified' | 'unsupported' | 'error';
   models: CliModelOption[];
   message?: string;
   fetchedAt: number;

@@ -84,6 +84,37 @@ describe('Persistent media jobs', () => {
     expect(store.cancel(second.id, 'a')?.progress).toMatch(/before submission/);
     gate.resolve(); await store.settled(); expect(later).not.toHaveBeenCalled(); expect(store.get(first.id, 'a')?.artifacts).toEqual([]);
   });
+  it('resumes local output validation after restart without repeating a generation', async () => {
+    const metadata = path.join(dir, 'jobs.json');
+    fs.writeFileSync(metadata, JSON.stringify([{ id: 'saved', owner: 'a', identity: 'i', idempotencyKey: 'k',
+      mode: 'music', status: 'submitted', submitted: true, artifacts: [], pendingFiles: [asset('speech.wav', wav())] }]));
+    const store = new MediaJobStore(metadata, () => dir);
+    expect(store.publicView(store.get('saved', 'a')!)).not.toHaveProperty('pendingFiles');
+    const execute = vi.fn();
+    store.create('a', 'i', 'music', 'k', execute, cleanup);
+    await store.settled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(store.get('saved', 'a')).toMatchObject({ status: 'completed', artifacts: [{ mime_type: 'audio/wav' }] });
+    expect(JSON.parse(fs.readFileSync(metadata, 'utf8'))[0]).not.toHaveProperty('pendingFiles');
+  });
+
+  it('polls the saved remote video job after restart and preserves its original idempotency key', async () => {
+    const metadata = path.join(dir, 'jobs.json');
+    const remoteVideo = { requestId: 'remote-id', baseUrl: 'https://api.x.ai/v1' };
+    fs.writeFileSync(metadata, JSON.stringify([{ id: 'video', owner: 'a', identity: 'i', idempotencyKey: 'k',
+      provider: 'api_xai', model: 'video-model', mode: 'video', status: 'submitted', submitted: true, artifacts: [], remoteVideo }]));
+    const resume = vi.fn(async () => asset('video.mp4', mp4('vide')));
+    const store = new MediaJobStore(metadata, () => dir, resume);
+    const submit = vi.fn();
+    store.create('a', 'i', 'video', 'k', submit, cleanup);
+    await store.settled();
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(resume.mock.calls[0]).toEqual([expect.objectContaining({ remoteVideo }), expect.any(AbortSignal)]);
+    expect(submit).not.toHaveBeenCalled();
+    expect(store.get('video', 'a')?.status).toBe('completed');
+    expect(store.publicView(store.get('video', 'a')!)).not.toHaveProperty('remoteVideo');
+  });
+
   it('recovers interrupted submissions as uncertain and never replays them', () => {
     const metadata = path.join(dir, 'jobs.json');
     fs.writeFileSync(metadata, JSON.stringify([{ id: 'submitted', owner: 'a', identity: 'i', idempotencyKey: 'k', mode: 'music', status: 'submitted', submitted: true, artifacts: [] }, { id: 'queued', owner: 'a', identity: 'q', mode: 'music', status: 'queued', submitted: false, artifacts: [] }]));

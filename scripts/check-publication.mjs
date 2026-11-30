@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { workspaceRecipes } from './workspace-recipes.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))];
@@ -9,20 +11,19 @@ const issues = [];
 const privatePaths = /(^|\/)(workspace|backup|Recipes|userData|Partitions|Cache|release|dist-electron|dist)(\/|$)|(^|\/)(request_logs|accounts_registry|client_auth|models_registry|custom_recipes|dom_healing_reports)\.json$|(^|\/)\.test_|(^|\/)\.env(?:\.|$)|^\.(cursor\/mcp\.json|codex\/config\.toml|claude\/settings\.json)$|^extensions\/.*\.zip$/;
 // Optional private deployment terms are supplied locally, never embedded in this public script.
 const terms = (process.env.PRIVATE_PROVIDER_TERMS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-const privateRecipes = path.join(root, 'workspace', 'recipes');
-if (existsSync(privateRecipes)) {
-  for (const name of readdirSync(privateRecipes).filter(n => n.endsWith('.json'))) {
-    try {
-      const recipe = JSON.parse(readFileSync(path.join(privateRecipes, name), 'utf8'));
-      for (const value of [recipe.domainMatch, recipe.domain, recipe.id]) {
-        if (typeof value === 'string' && value.length > 3) terms.push(value.toLowerCase());
-      }
-    } catch { issues.push('A private recipe could not be inspected.'); }
+for (const { custom, recipe } of workspaceRecipes(root)) {
+  if (!custom) continue;
+  for (const value of [recipe.domainMatch, recipe.domain, recipe.id]) {
+    if (typeof value === 'string' && value.length > 3) terms.push(value.toLowerCase());
   }
 }
 for (const file of files) {
   const absolute = path.join(root, file);
   if (!existsSync(absolute)) continue; // Pending tracked deletions are omitted from the future snapshot.
+  if (/^recipes\/[^/]+\.(?:api|cli|webview)(?:\/|$)/.test(file)) {
+    issues.push(`Provider checkout: ${file}`);
+    continue;
+  }
   if (privatePaths.test(file)) issues.push(`Private/runtime artifact: ${file}`);
   const data = readFileSync(absolute);
   if (data.includes(0)) continue;

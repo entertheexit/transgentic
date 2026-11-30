@@ -101,6 +101,9 @@ describe('OpenAI-compatible completion transport', () => {
     vi.mocked(DynamicRouter.getRule).mockImplementation((_mode: any, pipeline: any) => pipeline === 'co'
       ? { mode: 'general', defaultService: 'cli_antigravity', primary: 'cli_antigravity', fallbackChain: [], fallbacks: [], outputFormat: 'prose_markdown' }
       : { mode: 'general', defaultService: 'cli_codex', primary: 'cli_codex', fallbackChain: [], fallbacks: [], outputFormat: 'prose_markdown' });
+    vi.spyOn(DynamicRouter, 'getModelAttempts').mockImplementation((_provider, _mode, pipeline) =>
+      [pipeline === 'co' ? 'review-model' : 'primary-model']);
+    vi.spyOn(DynamicRouter, 'isCompatibleModel').mockReturnValue(true);
     vi.mocked(globalCliRuntime.execute).mockImplementation(async (provider: any) => ({ text: provider === 'cli_antigravity' ? 'Reviewed answer' : 'Primary answer', modelUsed: 'native-model' }));
     server.updateConfig({
       doubleAgent: { completionReviewEnabled: true },
@@ -115,5 +118,7 @@ describe('OpenAI-compatible completion transport', () => {
     expect(data.choices[0].message.content).toBe('Reviewed answer');
     expect(data.transgentic.provider).toBe('cli_antigravity');
     expect(globalCliRuntime.execute).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(globalCliRuntime.execute).mock.calls.map(call => call[2].model))
+      .toEqual(['primary-model', 'review-model']);
   });
 });

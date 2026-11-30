@@ -1,3 +1,4 @@
+import { publicManifest } from '../security/providerCredentials.js';
 import { BrowserWindow } from 'electron';
 import { globalSessionManager } from '../webviews/sessionManager.js';
 import { AccountRegistryManager } from '../registry/accountRegistry.js';
@@ -347,7 +348,7 @@ export class CookieSyncManager {
           success: true,
         });
         win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
-        win.webContents.send('services-manifest-updated', ServiceManifestManager.getManifest());
+        win.webContents.send('services-manifest-updated', publicManifest(ServiceManifestManager.getManifest()));
         win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
       }
     });

@@ -1,3 +1,4 @@
+import { publicManifest } from '../src/main/security/providerCredentials.js';
 import { describe, expect, it, vi } from 'vitest';
 import { CompletionGateway, parseProviderToolAwareResponse, parseProviderToolEnvelope, serializeCompletionForProvider } from '../src/main/completion/completionGateway.js';
 import { ServiceManifestManager } from '../src/main/registry/serviceManifest.js';
@@ -129,6 +130,11 @@ describe('OpenAI-compatible completion translation', () => {
       const gateway = new CompletionGateway(() => null, () => 58420);
       const result = await gateway.completeProviderPrompt('api_test', 'general', 'Describe it', [{ path: imagePath, name: 'reference.png', mimeType: 'image/png', kind: 'image', size: 8, sha256: 'a'.repeat(64) }]);
       expect(result.message.content).toBe('seen');
+      const status = () => publicManifest(ServiceManifestManager.getManifest()).services.api_test.apiConnectionStatus;
+      expect(status()).toBe('Connected');
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+      await expect(gateway.completeProviderPrompt('api_test', 'general', 'Check access', [])).rejects.toThrow('HTTP 401');
+      expect(status()).toBe('Authentication failed');
       const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
       expect(body.messages[0].content).toEqual([
         { type: 'text', text: 'Describe it' },

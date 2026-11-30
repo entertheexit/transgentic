@@ -218,7 +218,10 @@
               "action": "click",
               "target": {
                 "selectors": "button, [role=\"menuitem\"], [role=\"option\"]",
-                "name": ["Create image", "Create an image"],
+                "name": [
+                  "Create image",
+                  "Create an image"
+                ],
                 "nameMatch": "contains"
               }
             }
@@ -254,5 +257,8 @@
   "modeSchemaVersion": 2,
   "changelog": [
     "Detect completed generated-image galleries outside assistant text turns."
-  ]
+  ],
+  "repository": "chatgpt.webview",
+  "schemaVersion": 1,
+  "providerType": "webview"
 }

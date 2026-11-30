@@ -4,6 +4,7 @@ import path from 'path';
 export default defineConfig({
   test: {
     globals: true,
+    setupFiles: ['./tests/fixtures/installedWebviews.ts'],
     environment: 'node',
     include: ['tests/**/*.test.ts'],
   },

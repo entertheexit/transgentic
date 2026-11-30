@@ -1,3 +1,4 @@
+import { RecipeCatalog } from './components/RecipeCatalog.js';
 import { isCliProvider } from '../shared/cli.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -50,6 +51,7 @@ import {
   Globe,
   Braces,
   Github,
+  ExternalLink,
 } from 'lucide-react';
 import { appUiScale } from '../shared/windowLayout.js';
 import { soundFx } from './audio/soundFx.js';
@@ -149,6 +151,8 @@ export function App() {
   const [routesInitialPipeline, setRoutesInitialPipeline] = useState<'main' | 'co'>('main');
   const [isPinned, setIsPinned] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [upgradeRecipeSetup, setUpgradeRecipeSetup] = useState(false);
+  const [showRecipeSetup, setShowRecipeSetup] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<{ version: string; url: string } | null>(null);
   const [showUpdateDialog, setShowUpdateDialog] = useState(false);
@@ -285,6 +289,8 @@ export function App() {
       const hasSeenAbout = localStorage.getItem('transgentic_onboarding_acknowledged');
       const hasSeenAuth = localStorage.getItem('transgentic_auth_acknowledged');
 
+      setUpgradeRecipeSetup(!!hasSeenAbout || !!hasSeenAuth);
+      setShowRecipeSetup(!localStorage.getItem('transgentic_recipe_setup_seen'));
       if (!hasSeenAbout) {
         setShowAboutModal(true);
       }
@@ -314,6 +320,13 @@ export function App() {
     } catch { }
     setShowAuthModal(false);
     setIsFirstLaunchAuth(false);
+  };
+
+  const dismissRecipeSetup = () => {
+    setShowRecipeSetup(false);
+    try {
+      localStorage.setItem('transgentic_recipe_setup_seen', 'true');
+    } catch { /* Onboarding can still be dismissed for this session. */ }
   };
 
   const handleTogglePin = () => {
@@ -785,6 +798,7 @@ export function App() {
                 {activeTab === 'settings' && (
                   <div key="settings" className="h-full w-full provider-panel-enter">
                     <SettingsView
+                      onOpenLocal={() => setShowLocalLLMModal(true)}
                       initialTab={settingsInitialTab}
                       initialProvider={settingsInitialProvider}
                       config={config}
@@ -942,7 +956,7 @@ export function App() {
       </div>
 
       <AnimatePresence>
-        {showUpdateDialog && availableUpdate && !showAboutModal && !showAuthModal && (
+        {showUpdateDialog && availableUpdate && !showAboutModal && !showAuthModal && !showRecipeSetup && (
           <motion.div
             key="update-dialog-backdrop"
             variants={modalBackdropVariants}
@@ -951,7 +965,7 @@ export function App() {
             exit="exit"
             transition={modalBackdropTransition}
             onClick={() => setShowUpdateDialog(false)}
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm"
           >
             <motion.div
               key="update-dialog-content"
@@ -965,13 +979,18 @@ export function App() {
               aria-modal="true"
               aria-labelledby="update-title"
               onKeyDown={(event) => { if (event.key === 'Escape') setShowUpdateDialog(false); }}
-              className="w-full max-w-sm rounded-xl border border-cyan-500/40 bg-[#0c1017] p-6 text-slate-200 shadow-2xl space-y-4"
+              className={isCompactMode
+                ? 'no-drag flex h-full w-full items-center justify-center bg-[#0c1017]'
+                : 'no-drag mx-4 w-full max-w-sm rounded-xl border border-cyan-500/40 bg-[#0c1017] p-6 text-slate-200 shadow-2xl space-y-4'}
             >
-              <h2 id="update-title" className="text-lg font-semibold text-cyan-300">Transgentic update available</h2>
-              <p className="text-sm">Version {availableUpdate.version} is available. You’re currently using {appVersion}.</p>
-              <div className="flex justify-end gap-3">
-                <button autoFocus onClick={() => setShowUpdateDialog(false)} className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 cursor-pointer">Later</button>
-                <button onClick={openUpdateRelease} className="px-3 py-2 rounded-lg bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 cursor-pointer">Open release page</button>
+              <h2 id="update-title" className={isCompactMode ? "sr-only" : "text-lg font-semibold text-cyan-300"}>Transgentic update available</h2>
+              {!isCompactMode && <p className="text-sm">Version {availableUpdate.version} is available. You’re currently using {appVersion}.</p>}
+              <div className="flex items-center justify-end gap-3 whitespace-nowrap font-mono text-xs font-bold">
+                <button autoFocus onClick={() => setShowUpdateDialog(false)} className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-slate-300 hover:bg-white/10 focus-visible:outline-cyan-400 cursor-pointer">Later</button>
+                <button onClick={openUpdateRelease} title={`Open release page for v${availableUpdate.version}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/10 px-3 py-1.5 text-cyan-300 hover:bg-cyan-500/20 focus-visible:outline-cyan-400 cursor-pointer">
+                  <ExternalLink size={14} aria-hidden="true" /> Update
+                </button>
               </div>
             </motion.div>
           </motion.div>
@@ -1115,9 +1134,13 @@ export function App() {
         )}
       </AnimatePresence>
 
+      {showRecipeSetup && !showAuthModal && !showAboutModal && !showLocalLLMModal && (
+        <RecipeSetupDialog allowRestore={upgradeRecipeSetup} onDismiss={dismissRecipeSetup} onOpenLocal={() => setShowLocalLLMModal(true)} />
+      )}
+
       {/* MCP Client Authentication Setup Modal */}
       <AuthSetupModal
-        isOpen={showAuthModal}
+        isOpen={showAuthModal && !showAboutModal}
         onClose={handleCloseAuthModal}
         isFirstLaunch={isFirstLaunchAuth}
       />
@@ -1171,3 +1194,21 @@ export function App() {
 }
 
 export default App;
+
+
+function RecipeSetupDialog({ onDismiss, onOpenLocal, allowRestore }: { allowRestore: boolean; onDismiss: () => void; onOpenLocal: () => void }) {
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  return <dialog ref={dialog} onCancel={onDismiss} aria-labelledby="recipe-setup-title"
+    className="m-auto max-h-[85vh] w-[min(36rem,94vw)] overflow-y-auto rounded-xl border border-white/10 bg-slate-950 p-4 text-slate-100 backdrop:bg-black/70">
+    <div className="mb-3 flex items-center justify-between">
+      <h2 id="recipe-setup-title" className="font-semibold">Choose your providers</h2>
+      <button onClick={onDismiss} aria-label="Close provider list" title="Close provider list" className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button>
+    </div>
+    <RecipeCatalog initiallyExpanded allowRestore={allowRestore} onOpenLocal={onOpenLocal} />
+  </dialog>;
+}

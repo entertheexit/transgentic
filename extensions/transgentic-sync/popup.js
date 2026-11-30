@@ -9,10 +9,9 @@
 
 const ext = typeof chrome !== 'undefined' && chrome.runtime ? chrome : (typeof browser !== 'undefined' ? browser : null);
 
-const LOCAL_RECEIVER_URL = 'http://127.0.0.1:58420/api/auth/sync-session';
-const LOCAL_ACCOUNTS_URL = 'http://127.0.0.1:58420/api/auth/accounts';
-const LOCAL_PRESETS_URL = 'http://127.0.0.1:58420/api/auth/presets';
-const LOCAL_HEALTH_URL = 'http://127.0.0.1:58420/health';
+
+let gatewayPort;
+const gatewayUrl = path => syncGateway.origin(gatewayPort) + path;
 
 const UNSUPPORTED_SVG_HTML = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="provider-svg-icon"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>';
 const GLOBE_SVG_HTML = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="provider-svg-icon"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>';
@@ -70,9 +69,6 @@ const PROVIDERS = {
   },
 };
 
-const LOCAL_RECIPES_URL = 'http://127.0.0.1:58420/api/recipes';
-const LOCAL_RECIPES_INSTALL_URL = 'http://127.0.0.1:58420/api/recipes/install-and-sync';
-const LOCAL_RECIPES_DETECT_URL = 'http://127.0.0.1:58420/api/recipes/detect-selectors';
 
 let currentTab = null;
 let currentProvider = null;
@@ -132,6 +128,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   } catch (e) {}
 
+  gatewayPort = await syncGateway.read(ext.storage.local);
+  const portInput = document.getElementById('gatewayPort');
+  portInput.value = String(gatewayPort);
+  document.getElementById('gatewayAddress').textContent = '127.0.0.1:' + gatewayPort;
+  portInput.disabled = false;
+  portInput.addEventListener('focus', () => portInput.select());
+  portInput.addEventListener('keydown', event => {
+    if (event.key === 'Escape') portInput.value = String(gatewayPort);
+    if (event.key === 'Enter' || event.key === 'Escape') {
+      event.preventDefault();
+      portInput.blur();
+    }
+  });
+  portInput.addEventListener('blur', async () => {
+    const port = Number(portInput.value);
+    if (!/^\d+$/.test(portInput.value) || !syncGateway.valid(port)) {
+      portInput.value = String(gatewayPort);
+      showStatus('error', 'Invalid desktop port', 'Enter a port between 1024 and 65535.', '');
+      return;
+    }
+    portInput.value = String(port);
+    if (port === gatewayPort) return;
+    portInput.disabled = true;
+    try {
+      await ext.storage.local.set({ gatewayPort: port });
+      window.location.reload();
+    } catch {
+      portInput.disabled = false;
+      portInput.value = String(gatewayPort);
+      showStatus('error', 'Port could not be saved', 'Try editing the port again.', '');
+    }
+  });
+
   await checkHealthAndInit();
   await loadInstalledRecipes();
   await inspectActiveTab();
@@ -166,19 +195,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 /**
- * Verifies that the Transgentic MCP server is listening on port 58420.
+ * Verifies that the Transgentic MCP server is listening on the selected port.
  */
 async function checkHealthAndInit() {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 1200);
-    const res = await fetch(LOCAL_HEALTH_URL, { method: 'GET', signal: controller.signal });
+    const res = await fetch(gatewayUrl('/health'), { method: 'GET', signal: controller.signal });
     clearTimeout(timeoutId);
 
-    if (res.ok) {
+    if (res.ok && (await res.json()).name === 'transgentic-mcp-server') {
       isTransgenticOnline = true;
       portStatusEl.className = 'port-badge online';
-      portTextEl.textContent = 'ONLINE :58420';
+      portTextEl.textContent = 'ONLINE';
       offlineBannerEl.classList.add('hidden');
       accountSelectEl.disabled = false;
       syncAllBtn.disabled = false;
@@ -215,7 +244,7 @@ async function loadAccountProfiles(providerId) {
   }
 
   try {
-    const res = await fetch(`${LOCAL_ACCOUNTS_URL}?provider=${providerId}`);
+    const res = await fetch(`${gatewayUrl('/api/auth/accounts')}?provider=${providerId}`);
     if (res.ok) {
       const data = await res.json();
       const accounts = data.accounts || [];
@@ -282,7 +311,7 @@ async function loadInstalledRecipes() {
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 1500);
-    const res = await fetch(LOCAL_RECIPES_URL, { method: 'GET', signal: controller.signal });
+    const res = await fetch(gatewayUrl('/api/recipes'), { method: 'GET', signal: controller.signal });
     clearTimeout(timeoutId);
     if (res.ok) {
       const data = await res.json();
@@ -622,7 +651,7 @@ function setupRecipeWizardHandlers(hostname, url, pageTitle) {
         userAgent: navigator.userAgent
       };
 
-      const res = await fetch(LOCAL_RECIPES_INSTALL_URL, {
+      const res = await fetch(gatewayUrl('/api/recipes/install-and-sync'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -777,7 +806,7 @@ Respond ONLY with valid JSON.`;
         domSnippet = result?.result || '';
       }
 
-      const res = await fetch(LOCAL_RECIPES_DETECT_URL, {
+      const res = await fetch(gatewayUrl('/api/recipes/detect-selectors'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -957,7 +986,7 @@ async function extractProviderCookies(provider) {
  * Dispatches session payload to Transgentic local server.
  */
 async function sendSessionToTransgentic(payload) {
-  const response = await fetch(LOCAL_RECEIVER_URL, {
+  const response = await fetch(gatewayUrl('/api/auth/sync-session'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1139,7 +1168,7 @@ function setLoadingState(isLoading, message = '') {
     statusIconEl.innerHTML = SYNC_SPIN_SVG_HTML;
     statusTitleEl.textContent = 'Syncing...';
     statusMessageEl.textContent = formatErrorMessage(message);
-    statusDetailsEl.textContent = 'Communicating with Transgentic on port 58420';
+    statusDetailsEl.textContent = 'Communicating with Transgentic on port ' + gatewayPort;
   }
 }
 

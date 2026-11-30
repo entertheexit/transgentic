@@ -141,6 +141,7 @@ export interface RecipeAttachmentInput {
 }
 
 export interface RecipeModes {
+  audio?: RecipeModeResponse;
   /** Text responses: General conversation & coding */
   text: RecipeModeResponse;
   /** Image generation mode */
@@ -227,6 +228,7 @@ export interface RecipeModelSelection {
     labels: Record<string, string>;
   };
   activeLabel?: string;
+  activeItem?: string;
   knownChoices?: Record<string, { id: string; displayName: string }>;
   submenu?: string;
   namePattern?: string;
@@ -249,6 +251,8 @@ export interface RecipeModelSelection {
 }
 
 export interface CustomRecipe {
+  iconName?: string;
+  providerType?: 'webview';
   /** Allow selectors to resolve inside nested open shadow roots. */
   openShadowDom?: boolean;
   modeSchemaVersion?: 2;
@@ -332,6 +336,10 @@ export function bumpSemanticVersion(version: string | undefined): string {
  */
 export function validateCustomRecipe(raw: any): { valid: boolean; errors: string[]; recipe?: CustomRecipe } {
   const errors: string[] = [];
+
+  if (raw?.providerType !== undefined && raw.providerType !== 'webview') {
+    return { valid: false, errors: ['Expected a WebView recipe'] };
+  }
 
   const normalizeTextCandidate = (value: unknown): SelectorCandidate | undefined => {
     if (typeof value === 'string') {
@@ -750,6 +758,8 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
   };
 
   const sanitized: CustomRecipe = {
+    ...(typeof raw.iconName === 'string' && { iconName: raw.iconName }),
+    providerType: 'webview',
     modeSchemaVersion: 2,
     version: String(raw.version).trim(),
     ...(typeof raw.disclaimer === 'string' && raw.disclaimer.trim() ? { disclaimer: raw.disclaimer.trim() } : {}),
@@ -759,7 +769,7 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
     ...(raw.modelSelection && typeof raw.modelSelection.item === 'string' && raw.modelSelection.item.trim()
       ? { modelSelection: {
           ...Object.fromEntries(Object.entries(raw.modelSelection).filter(([key, value]) =>
-            ['trigger', 'item', 'name', 'activeLabel', 'submenu', 'namePattern', 'disabledText', 'openInput', 'openObstructionDismiss', 'closeInput', 'selectInput', 'idAttribute', 'tier', 'tabs', 'confirm', 'confirmText', 'close', 'scrollContainer'].includes(key) && typeof value === 'string'
+            ['trigger', 'item', 'name', 'activeLabel', 'activeItem', 'submenu', 'namePattern', 'disabledText', 'openInput', 'openObstructionDismiss', 'closeInput', 'selectInput', 'idAttribute', 'tier', 'tabs', 'confirm', 'confirmText', 'close', 'scrollContainer'].includes(key) && typeof value === 'string'
           ).map(([key, value]) => [key, (value as string).trim()])),
           ...(raw.modelSelection.effort && typeof raw.modelSelection.effort.labels === 'object' && raw.modelSelection.effort.labels ? {
             effort: {
@@ -905,4 +915,4 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
   return { valid: true, errors: [], recipe: sanitized };
 }
 
-export { BUILTIN_RECIPES } from "../generated/builtinRecipes.js";
+export { installedWebviews as BUILTIN_RECIPES } from "../installedWebviews.js";

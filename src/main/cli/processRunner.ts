@@ -9,7 +9,8 @@ export function cliDiagnosticMessage(text: string): string | undefined {
     const reset = text.match(/resets? in\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?)/i)?.[1];
     return `CLI provider quota exhausted.${reset ? ` Resets in ${reset}.` : ' Wait for the account quota to reset or select another model/account in the native CLI.'}`;
   }
-  if (/authentication required|not logged in|not signed in|invalid_grant|login required/i.test(text)) return 'CLI authentication required. Sign in using its native CLI, then recheck.';
+  if (/authentication required|not authenticated|not logged in|not signed in|no auth credentials|invalid_grant|login required/i.test(text)) return 'CLI authentication required. Sign in using its native CLI, then recheck.';
+  if (/model_not_in_accessible_catalog|model_not_found/i.test(text)) return '[MODEL_SELECTION_FAILED] The selected model is unavailable to the signed-in CLI account.';
   if (/sandbox_init.*operation not permitted/i.test(text)) return 'CLI permission sandbox could not start. Restart Transgentic outside a nested process sandbox.';
   if (/failed to initialize thread persistence.*operation not permitted/i.test(text)) return 'CLI could not initialize native thread storage under the permission sandbox. Check CLI compatibility.';
   if (/config(?: file)? unreadable[^\r\n]*operation not permitted|failed to load config:[^\r\n]*operation not permitted/i.test(text)) return 'CLI startup requires a configuration file that Transgentic’s permission sandbox blocks.';
@@ -53,7 +54,7 @@ export class JsonLineDecoder {
 export class CliProcess {
   readonly child: ChildProcessWithoutNullStreams;
   readonly closed: Promise<void>;
-  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private pending = new Map<number, { method: string; resolve: (v: any) => void; reject: (e: Error) => void }>();
   private sequence = 0;
   private stopped = false;
   private completed = false;
@@ -110,7 +111,7 @@ export class CliProcess {
         .catch(() => this.write({ jsonrpc: '2.0', id: event.id, error: { code: -32601, message: 'Operation is unavailable under the configured CLI permissions.' } }));
     } else if (typeof event.id === 'number' && this.pending.has(event.id)) {
       const promise = this.pending.get(event.id)!; this.pending.delete(event.id);
-      if (event.error) promise.reject(new Error('CLI protocol request failed. Check CLI authentication, model and compatibility.'));
+      if (event.error) promise.reject(new Error(cliDiagnosticMessage(String(event.error.message)) || `CLI protocol request ${promise.method} failed (code ${Number(event.error.code)}). Check CLI authentication, model and compatibility.`));
       else promise.resolve(event.result);
     } else for (const receive of this.handlers) receive(event);
   }
@@ -118,7 +119,7 @@ export class CliProcess {
   request(method: string, params: any): Promise<any> {
     if (this.failure) return Promise.reject(this.failure);
     const id = ++this.sequence;
-    return new Promise((resolve, reject) => { this.pending.set(id, { resolve, reject }); this.write({ jsonrpc: '2.0', id, method, params }); });
+    return new Promise((resolve, reject) => { this.pending.set(id, { method, resolve, reject }); this.write({ jsonrpc: '2.0', id, method, params }); });
   }
   onEvent(handler: (event: any) => void) { this.handlers.add(handler); return () => this.handlers.delete(handler); }
   onFailure(handler: (err: Error) => void) { this.failureHandlers.add(handler); if (this.failure) handler(this.failure); return () => this.failureHandlers.delete(handler); }

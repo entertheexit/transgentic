@@ -52,7 +52,6 @@ jobs:
 
       - name: Verify release source
         run: |
-          npm run check:recipes
           npm run check:publication
           npm test
 

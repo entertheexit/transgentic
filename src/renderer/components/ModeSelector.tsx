@@ -1,6 +1,6 @@
 import React from 'react';
 import { RouteMode, TaskMode } from '../../shared/types.js';
-import { Sparkles, Code, Image, Video, Music } from 'lucide-react';
+import { Sparkles, Code, Image, Video, Music, Mic } from 'lucide-react';
 import { soundFx } from '../audio/soundFx.js';
 
 interface ModeSelectorProps {
@@ -14,22 +14,23 @@ const MODES: Array<{ id: RouteMode; label: string; icon: React.ComponentType<{ c
   { id: 'image', label: 'Image', icon: Image },
   { id: 'video', label: 'Video', icon: Video },
   { id: 'music', label: 'Music', icon: Music },
+  { id: 'audio', label: 'Audio', icon: Mic },
 ];
 
 export const ModeSelector: React.FC<ModeSelectorProps> = ({ activeMode, onChange }) => {
-  const handleSelect = (mode: RouteMode, idx: number) => {
-    soundFx.playModeSwitch(idx);
+  const handleSelect = (mode: RouteMode) => {
+    soundFx.playModeSwitch(mode);
     onChange(mode);
   };
   return (
     <div className="w-full">
       <div className="bg-black/50 backdrop-blur-md p-1 rounded-2xl border border-white/10 flex items-center justify-between shadow-inner gap-0.5">
-        {MODES.map(({ id, label, icon: Icon }, idx) => {
+        {MODES.map(({ id, label, icon: Icon }) => {
           const isActive = activeMode === id || (activeMode === 'writing' && id === 'general');
           return (
             <button
               key={id}
-              onClick={() => handleSelect(id, idx)}
+              onClick={() => handleSelect(id)}
               className={`flex-1 py-1.5 px-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-all duration-200 ${
                 isActive
                   ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border border-cyan-500/40 shadow-[0_0_12px_rgba(0,242,254,0.25)]'

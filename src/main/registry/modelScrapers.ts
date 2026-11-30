@@ -1,4 +1,4 @@
-import { BUILTIN_RECIPES } from '../../shared/generated/builtinRecipes.js';
+import { installedWebviews as BUILTIN_RECIPES } from '../../shared/installedWebviews.js';
 import { providerQueryScript } from '../webviews/domQuery.js';
 import { WebContents } from 'electron';
 import { ProviderId } from '../../shared/types.js';
@@ -703,27 +703,33 @@ export class ModelScraperEngine {
     if (!recipe?.modelSelection) return false;
     const target = recipe.models?.find(m => m.id === targetModelId);
     try {
-      return await webContents.executeJavaScript(`
+      const selection = webContents.executeJavaScript(`
         (async function() {
           ${providerQueryScript(recipe.openShadowDom === true)}
           const cfg = ${JSON.stringify(recipe.modelSelection)};
           const targetId = ${JSON.stringify(targetModelId)};
           const targetName = ${JSON.stringify(target?.displayName || targetModelId)};
           const normalize = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '');
+          const deadline = ${Date.now() + 30_000};
+          const checkDeadline = () => {
+            if (Date.now() >= deadline) throw new Error('Model picker timed out');
+          };
+          checkDeadline();
           const pause = () => new Promise(r => setTimeout(r, 250));
           const find = () => Array.from(queryAll(document, cfg.item)).find(item => {
             if (item.getClientRects && !item.getClientRects().length) return false;
             if (item.matches?.('[aria-disabled="true"], [disabled]')) return false;
             if (cfg.idAttribute && item.getAttribute(cfg.idAttribute) === targetId) return true;
-            const name = cfg.name ? queryOne(item, cfg.name) : item;
-            const label = name?.textContent?.trim() || name?.getAttribute('alt') || '';
-            return normalize(label) === normalize(targetName) || normalize(label) === normalize(targetId);
+            const first = cfg.name ? queryOne(item, cfg.name) : item;
+            const matchesName = node => [node?.textContent, node?.getAttribute?.('alt')].some(label =>
+              label && (normalize(label) === normalize(targetName) || normalize(label) === normalize(targetId)));
+            return matchesName(first) || (cfg.name && item.querySelectorAll && queryAll(item, cfg.name).some(matchesName));
           });
           const isActive = () => {
             if (!cfg.trigger) return false;
             const trigger = queryOne(document, cfg.trigger);
             if (!trigger) return false;
-            const labels = [trigger.textContent?.trim(), queryOne(trigger, 'img[alt]')?.getAttribute('alt')];
+            const labels = [trigger.getAttribute?.('aria-label'), trigger.getAttribute?.('title'), trigger.textContent?.trim(), queryOne(trigger, 'img[alt]')?.getAttribute('alt')];
             if (openShadowDom) {
               for (const slot of queryAll(trigger, 'slot:not([name])')) {
                 labels.push(...slot.assignedElements({ flatten: true }).map(element =>
@@ -735,6 +741,7 @@ export class ModelScraperEngine {
           };
           const waitFor = async predicate => {
             for (let attempt = 0; attempt < 12; attempt++) {
+              checkDeadline();
               const result = predicate();
               if (result) return result;
               await pause();
@@ -746,28 +753,51 @@ export class ModelScraperEngine {
             if (isActive()) return true;
             let item = find();
             if (!item && cfg.trigger) {
-              const trigger = queryOne(document, cfg.trigger);
+              const trigger = await waitFor(() => queryOne(document, cfg.trigger));
               if (trigger) { trigger.click(); opened = true; item = await waitFor(find); }
             }
             if (!item && cfg.tabs) {
               for (const tab of queryAll(document, cfg.tabs)) {
+                checkDeadline();
                 tab.click(); item = await waitFor(find);
                 if (item) break;
               }
             }
             if (!item) return false;
+            checkDeadline();
             item.click(); await pause();
+            checkDeadline();
             if (cfg.confirm) {
               const confirm = Array.from(queryAll(document, cfg.confirm)).find(button =>
                 !cfg.confirmText || button.textContent?.trim() === cfg.confirmText);
               confirm?.click();
             }
-            return Boolean(await waitFor(isActive));
+            if (await waitFor(isActive)) return true;
+            // Compact composers can display only a provider icon. Verify the
+            // requested card in the picker when the recipe identifies active cards.
+            if (!cfg.activeItem || !cfg.close) return false;
+            if (!find()) {
+              const trigger = queryOne(document, cfg.trigger);
+              if (!trigger) return false;
+              checkDeadline();
+              trigger.click();
+              opened = true;
+            }
+            return Boolean(await waitFor(() => find()?.matches(cfg.activeItem)));
           } finally {
-            if (opened && cfg.close) queryOne(document, cfg.close)?.click();
+            if (opened && cfg.close && Date.now() < deadline) queryOne(document, cfg.close)?.click();
           }
         })()
       `, true);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          selection,
+          new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 30_000); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch {
       return false;
     }

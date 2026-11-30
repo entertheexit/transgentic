@@ -29,6 +29,7 @@ import {
   Image as ImageIcon,
   Video,
   Music,
+  Mic,
   Plus,
   Trash2,
   ChevronUp,
@@ -146,6 +147,8 @@ export const RoutesSettings: React.FC<RoutesSettingsProps> = ({
         return <ImageIcon className="w-3 h-3" />;
       case 'video':
         return <Video className="w-3 h-3" />;
+      case 'audio':
+        return <Mic className="w-3 h-3" />;
       case 'music':
         return <Music className="w-3 h-3" />;
     }
@@ -517,15 +520,15 @@ export const RoutesSettings: React.FC<RoutesSettingsProps> = ({
       )}
 
       {/* Mode Selector Tabs */}
-      <div className="grid grid-cols-5 gap-1 bg-black/40 p-1 rounded-xl border border-white/5">
-        {(['general', 'coding', 'image', 'video', 'music'] as RouteMode[]).map((mode) => (
+      <div className="grid grid-cols-6 gap-0.5 bg-black/40 p-1 rounded-xl border border-white/5">
+        {(['general', 'coding', 'image', 'video', 'music', 'audio'] as RouteMode[]).map((mode) => (
           <button
             key={mode}
             onClick={() => {
               soundFx.playClick();
               setSelectedMode(mode);
             }}
-            className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-semibold uppercase tracking-wider transition-all cursor-pointer ${
+            className={`flex min-w-0 items-center justify-center gap-0.5 py-1.5 rounded-lg text-[9px] font-semibold tracking-tight transition-all cursor-pointer ${
               selectedMode === mode
                 ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-[0_0_12px_rgba(6,182,212,0.25)]'
                 : 'text-slate-400 hover:text-slate-200'

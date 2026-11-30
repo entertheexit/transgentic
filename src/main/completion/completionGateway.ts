@@ -1,3 +1,6 @@
+import { observeApiRequest, ProviderHttpError } from '../registry/apiConnection.js';
+import { cloudRecipeBaseUrl } from '../../shared/recipeCatalog.js';
+import { providerApiKey } from '../security/providerCredentials.js';
 import { effortModelId, parseEffortModel } from '../../shared/modelEffort.js';
 import { validateMediaArtifact } from '../media/artifacts.js';
 import { resolveMediaSettings } from '../../shared/media.js';
@@ -247,7 +250,7 @@ export class CompletionGateway {
     }
     if (provider === 'localllm') return this.getConfig()?.localLLM?.enabled === true;
     const service = ServiceManifestManager.getManifest().services[provider];
-    return Boolean(service?.enabled && (this.isWebViewProvider(provider) || service.providerType === 'api' || provider.startsWith('api_')));
+    return Boolean(service?.enabled && service.recipeInstalled !== false && (this.isWebViewProvider(provider) || service.providerType === 'api' || provider.startsWith('api_')));
   }
 
   private resolveTarget(model: string): { mode: TaskMode; candidates: ProviderId[] } {
@@ -416,6 +419,8 @@ export class CompletionGateway {
         try {
           const review = await this.dispatch(reviewer, mode, withRecall({
             ...request,
+            model: `transgentic/provider/${reviewer}`,
+            reasoning_effort: undefined,
             tools: undefined,
             tool_choice: undefined,
             messages: [
@@ -423,7 +428,7 @@ export class CompletionGateway {
               { role: 'assistant', content: primary.message.content },
               { role: 'user', content: 'Review the proposed answer for correctness and completeness. Return the corrected final answer only.' },
             ],
-          }, reviewerStatus.recall!), signal, undefined, attachments, reviewerStatus);
+          }, reviewerStatus.recall!), signal, undefined, attachments, reviewerStatus, undefined, 'co');
           review.executionBranches = [status, reviewerStatus];
           review.chatExecution = { requestedSelection: selection, actualSelection: selection, policy, actualMode: status.actualMode === 'temporary' && reviewerStatus.actualMode === 'temporary' ? 'temporary' : 'normal',
             verified: status.verified && reviewerStatus.verified,
@@ -553,7 +558,7 @@ export class CompletionGateway {
     const service = provider === 'localllm'  ? undefined : ServiceManifestManager.getManifest().services[provider];
     const baseUrl = provider === 'localllm' ? config?.localLLM?.baseUrl : service?.baseUrl;
     if (!baseUrl) throw new Error(`Provider "${provider}" has no completion endpoint.`);
-    const endpoint = normalizeEndpoint(baseUrl);
+    const endpoint = service?.recipeRepository ? cloudRecipeBaseUrl(baseUrl) + '/chat/completions' : normalizeEndpoint(baseUrl);
     const parsed = new URL(endpoint);
     const ownHosts = new Set(['127.0.0.1', 'localhost', '::1', config?.serverAccess?.advertisedAddress].filter(Boolean));
     if (ownHosts.has(parsed.hostname) && Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80)) === this.getPort()) {
@@ -561,18 +566,22 @@ export class CompletionGateway {
     }
     const model = requestedModel || (provider === 'localllm'
       ? config?.localLLM?.selectedModel || 'default'
-      : DynamicRouter.resolveTargetModel(provider, mode, undefined, 'main') || service?.defaultModelId || 'default');
+      : service?.defaultModelId || 'default');
     const { chat_mode: _chatMode, temporary_chat: _temporaryChat, conversation_id: _conversationId, new_thread: _newThread, ...upstreamRequest } = request;
     const body: Record<string, unknown> = { ...upstreamRequest, model, stream: false };
-    const response = await fetch(endpoint, {
-      method: 'POST', signal,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(service?.apiKey ? { Authorization: `Bearer ${service.apiKey}` } : {}) },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw new Error(`${service?.name || 'Local LLM'} returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    const data: any = await response.json();
-    const choice = data.choices?.[0];
-    if (!choice?.message) throw new Error(`${service?.name || 'Local LLM'} returned an invalid completion response.`);
+    const apiKey = providerApiKey(service);
+    const { data, choice } = await observeApiRequest(service, async () => {
+      const response = await fetch(endpoint, {
+        method: 'POST', signal, ...(service?.recipeRepository && { redirect: 'error' as const }),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new ProviderHttpError(response.status, `${service?.name || 'Local LLM'} returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+      const data: any = await response.json();
+      const choice = data.choices?.[0];
+      if (!choice?.message) throw new Error(`${service?.name || 'Local LLM'} returned an invalid completion response.`);
+      return { data, choice };
+    }, signal);
     return {
       message: { role: 'assistant', content: choice.message.content ?? null, ...(choice.message.tool_calls ? { tool_calls: choice.message.tool_calls } : {}) },
       finishReason: choice.finish_reason === 'length' ? 'length' : choice.message.tool_calls?.length ? 'tool_calls' : 'stop',

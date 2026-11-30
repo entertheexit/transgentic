@@ -19,6 +19,7 @@ import {
   Compass,
   Eye,
   Orbit,
+  Infinity as InfinityIcon,
   Atom,
   Search,
   Wand2,
@@ -38,6 +39,7 @@ import { ProviderId, ProviderStatus, ServiceManifestEntry, ServiceThemeConfig, S
 export type SupportedIconComponent = React.ComponentType<{ className?: string }>;
 
 export const ICON_REGISTRY: Record<string, SupportedIconComponent> = {
+  Infinity: InfinityIcon,
   bot: Bot,
   Bot: Bot,
   brain: Brain,
@@ -158,9 +160,9 @@ const DEFAULT_THEMES: Record<ProviderId, ResolvedProviderTheme> = {
     hoverBorderClass: 'hover:border-blue-500/40',
   },
   meta: {
-    icon: Sparkles,
+    icon: InfinityIcon,
     hoverBorderClass: 'hover:border-blue-500/40',
-    iconName: 'Sparkles',
+    iconName: 'Infinity',
     accentColor: 'blue',
     textClass: 'text-blue-400',
     bgClass: 'bg-blue-500/10',
@@ -271,21 +273,23 @@ const COLOR_MAP: Record<string, { text: string; bg: string; border: string; badg
  * Resolves a Lucide icon component by name string with fallback.
  */
 export function getProviderIconComponent(iconName?: string, fallbackProvider?: ProviderId): SupportedIconComponent {
-  if (iconName && ICON_REGISTRY[iconName]) {
+  if (iconName && Object.prototype.hasOwnProperty.call(ICON_REGISTRY, iconName)) {
     return ICON_REGISTRY[iconName];
   }
   if (fallbackProvider) {
+    if (fallbackProvider.startsWith('cli_')) return Terminal;
+    if (fallbackProvider.startsWith('custom_')) return Globe;
     if (fallbackProvider.startsWith('api_')) {
       return Braces;
     }
     if (fallbackProvider.startsWith('webview_')) {
       return Globe;
     }
-    if (DEFAULT_THEMES[fallbackProvider]) {
+    if (Object.prototype.hasOwnProperty.call(DEFAULT_THEMES, fallbackProvider)) {
       return DEFAULT_THEMES[fallbackProvider].icon;
     }
   }
-  return Bot;
+  return fallbackProvider ? Globe : Bot;
 }
 
 /**

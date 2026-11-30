@@ -54,6 +54,14 @@ export class DynamicRouter {
         modelRouting: {},
         providerModels: {},
       },
+      audio: {
+        mode: 'audio',
+        defaultService: 'api_openai',
+        primary: 'api_openai',
+        fallbackChain: [],
+        fallbacks: [],
+        outputFormat: 'file_download',
+      },
       music: {
         mode: 'music',
         defaultService: 'gemini',
@@ -98,6 +106,14 @@ export class DynamicRouter {
         fallbacks: [],
         outputFormat: 'file_download',
       },
+      audio: {
+        mode: 'audio',
+        defaultService: 'api_openai',
+        primary: 'api_openai',
+        fallbackChain: [],
+        fallbacks: [],
+        outputFormat: 'file_download',
+      },
       music: {
         mode: 'music',
         defaultService: 'chatgpt',
@@ -135,9 +151,10 @@ export class DynamicRouter {
       }
       // Before mode schema v2, the Audio route was the Gemini music route.
       // An explicitly stored Music route wins and chains are never merged.
-      if (!Object.prototype.hasOwnProperty.call(source, 'music') && source.audio) {
+      if ((raw?.modeSchemaVersion ?? 1) < 3 && !Object.prototype.hasOwnProperty.call(source, 'music') && source.audio) {
         source.music = source.audio;
       }
+      if ((raw?.modeSchemaVersion ?? 1) < 3) delete source.audio;
       for (const mode of TASK_MODES) {
         const existing = migrated[mode];
         const candidate = source[mode] || existing;
@@ -500,6 +517,8 @@ export class DynamicRouter {
   }
 
   public static providerSupportsMode(p: ProviderId, mode: TaskMode): boolean {
+    if (mode === 'image' && ServiceManifestManager.getManifest().services[p]?.imageGeneration) return true;
+    if (mode === 'audio') return !!ServiceManifestManager.getManifest().services[p]?.speech;
     if (isCliProvider(p)) return cliSupportsMode(mode);
     if (p === 'localllm') {
       return this.isLocalLlmSupportedForMode(mode);

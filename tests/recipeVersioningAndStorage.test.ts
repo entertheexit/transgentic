@@ -102,10 +102,29 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
       },
     };
 
+    it('migrates old filenames once and preserves a conflicting legacy original', () => {
+      const directory = recipeManager.getCustomDirectory();
+      const oldFile = path.join(directory, sampleRecipe.id + '.recipe.json');
+      const typed = path.join(directory, sampleRecipe.id + '.webview/recipe.json');
+      const original = JSON.stringify(sampleRecipe);
+      fs.writeFileSync(oldFile, original);
+      recipeManager.loadPersistedRecipes();
+      expect(JSON.parse(fs.readFileSync(typed, 'utf8')).providerType).toBe('webview');
+      expect(fs.readFileSync(path.join(directory, 'Legacy', path.basename(oldFile)), 'utf8')).toBe(original);
+
+      const conflicting = JSON.stringify({ ...sampleRecipe, title: 'Conflicting copy' });
+      fs.writeFileSync(oldFile, conflicting);
+      recipeManager.loadPersistedRecipes();
+      recipeManager.loadPersistedRecipes();
+      expect(JSON.parse(fs.readFileSync(typed, 'utf8')).title).toBe(sampleRecipe.title);
+      expect(fs.readFileSync(path.join(directory, 'Legacy', path.basename(oldFile) + '.1'), 'utf8')).toBe(conflicting);
+      expect(fs.readdirSync(path.join(directory, 'Legacy'))).toHaveLength(2);
+    });
+
     it('should save custom recipes as individual json files in Recipes/Custom/', async () => {
       await recipeManager.installRecipe(sampleRecipe);
 
-      const customFile = path.join(tempBaseDir, 'Recipes', 'Custom', `${sampleRecipe.id}.json`);
+      const customFile = path.join(tempBaseDir, 'Recipes', 'Custom', `${sampleRecipe.id}.webview/recipe.json`);
       expect(fs.existsSync(customFile)).toBe(true);
 
       const loadedJson = JSON.parse(fs.readFileSync(customFile, 'utf-8'));
@@ -136,7 +155,7 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
       expect(result.recipe.version).toBe('1.0.0');
 
       // Verify stored locally in Recipes/Custom/<id>.json
-      const localCustomFile = path.join(tempBaseDir, 'Recipes', 'Custom', 'extension_synced_portal.json');
+      const localCustomFile = path.join(tempBaseDir, 'Recipes', 'Custom', 'extension_synced_portal.webview/recipe.json');
       expect(fs.existsSync(localCustomFile)).toBe(true);
       const onDisk = JSON.parse(fs.readFileSync(localCustomFile, 'utf-8'));
       expect(onDisk.version).toBe('1.0.0');
@@ -159,12 +178,13 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
         ...sampleRecipe,
         id: 'legacy_migrated_provider',
       };
+      fs.mkdirSync(path.dirname(legacyStorageFile), { recursive: true });
       fs.writeFileSync(legacyStorageFile, JSON.stringify([legacyRecipe]), 'utf-8');
 
       // Reload custom recipes into memory
       recipeManager.initializeAllCustomRecipes();
 
-      const individualFile = path.join(tempBaseDir, 'Recipes', 'Custom', 'legacy_migrated_provider.json');
+      const individualFile = path.join(tempBaseDir, 'Recipes', 'Custom', 'legacy_migrated_provider.webview/recipe.json');
       expect(fs.existsSync(individualFile)).toBe(true);
       const migrated = JSON.parse(fs.readFileSync(individualFile, 'utf-8'));
       expect(migrated.id).toBe('legacy_migrated_provider');
@@ -192,7 +212,8 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
       const bundled = recipeManager.getRecipe('gemini')!;
       const override = { ...bundled, selectors: { ...bundled.selectors, inputPrompt: '#healed-input' } };
       delete override.viewportWidth;
-      const healedFile = path.join(tempBaseDir, 'Recipes', 'Healed', 'gemini.json');
+      const healedFile = path.join(tempBaseDir, 'Recipes', 'Healed', 'gemini.webview/recipe.json');
+      fs.mkdirSync(path.dirname(healedFile), { recursive: true });
       fs.writeFileSync(healedFile, JSON.stringify(override), 'utf8');
       recipeManager.loadPersistedRecipes();
 
@@ -211,7 +232,8 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
       const bundled = recipeManager.getRecipe('chatgpt')!;
       const olderOverride = { ...bundled, selectors: { ...bundled.selectors, inputPrompt: '#personalized-input' } };
       delete olderOverride.temporaryChat;
-      const healedFile = path.join(tempBaseDir, 'Recipes', 'Healed', 'chatgpt.json');
+      const healedFile = path.join(tempBaseDir, 'Recipes', 'Healed', 'chatgpt.webview/recipe.json');
+      fs.mkdirSync(path.dirname(healedFile), { recursive: true });
       fs.writeFileSync(healedFile, JSON.stringify(olderOverride), 'utf8');
       recipeManager.loadPersistedRecipes();
 
@@ -262,7 +284,7 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
       expect(Array.isArray(fileInput) ? fileInput[0] : fileInput).toBe(newSelectors['attachment.text.fileInput']);
 
       // Verify file saved in Recipes/Healed/chatgpt.json
-      const healedFilePath = path.join(tempBaseDir, 'Recipes', 'Healed', 'chatgpt.json');
+      const healedFilePath = path.join(tempBaseDir, 'Recipes', 'Healed', 'chatgpt.webview/recipe.json');
       expect(fs.existsSync(healedFilePath)).toBe(true);
 
       // Verify history snapshot was saved in Recipes/History/
@@ -296,7 +318,7 @@ describe('Recipe Versioning, Storage & Self-Healing Tests', () => {
       };
       await recipeManager.healRecipeSelectors('claude', newSelectors, 'localllm');
 
-      const healedFile = path.join(tempBaseDir, 'Recipes', 'Healed', 'claude.json');
+      const healedFile = path.join(tempBaseDir, 'Recipes', 'Healed', 'claude.webview/recipe.json');
       expect(fs.existsSync(healedFile)).toBe(true);
 
       // 2. Reset to Default

@@ -1,6 +1,6 @@
-# Transgentic custom webview recipes
+# Provider recipes
 
-Configure Transgentic web adapters with JSON recipes for selectors, authentication checks, model controls, and response extraction. Includes placeholder examples, installation steps, consent handling, storage, and repair limitations.
+Download Support WebView, CLI, and API recipes through the desktop catalog. Custom WebView recipes can also define selectors, authentication checks, model controls, and response extraction.
 
 [Documentation index](../README.md#documentation-index)
 
@@ -12,6 +12,8 @@ Use only services and content you are authorized to use. Any automated workflow 
 
 ## Contents
 
+- [Create your first provider recipe](#create-your-first-provider-recipe)
+- [Support provider repositories](#support-provider-repositories)
 - [How recipes work](#how-recipes-work)
 - [Field reference](#field-reference)
 - [Examples](#examples)
@@ -20,6 +22,86 @@ Use only services and content you are authorized to use. Any automated workflow 
 - [Selector repair](#selector-repair)
 
 The field reference below covers commonly used fields, not a complete validation schema. Examples use placeholder domains and model IDs; replace them with reviewed configuration for your service. They are not working third-party integrations.
+
+## Create your first provider recipe
+
+Start in a fresh Transgentic checkout with dependencies installed (`npm ci`). Each typed folder under `recipes/` is a separate authoring workspace. The parent repository ignores these folders and tracks the [example template](../recipes/examples/custom-chat.recipe.json).
+
+### Try a custom WebView locally
+
+Run this from the project root to create a new example checkout:
+
+```sh
+git init recipes/example-chat.webview
+node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs';
+const recipe = JSON.parse(readFileSync('recipes/examples/custom-chat.recipe.json', 'utf8'));
+Object.assign(recipe, {
+  providerType: 'webview',
+  id: 'webview_example_chat',
+  title: 'Example Chat',
+  version: '1.0.0',
+});
+writeFileSync('recipes/example-chat.webview/recipe.json',
+  JSON.stringify(recipe, null, 2) + '\n', { flag: 'wx' });
+JS
+npm run dev
+```
+
+Look for **Example Chat** in the Hub. The template uses a placeholder site. To make it functional, set the URL and domain, identify a signed-in UI element, and configure the composer, submit control, and assistant-response selectors. Verify one prompt produces one new assistant response. Enable attachment or media modes after exercising those flows. See [Selectors](#selectors) and [Response modes](#response-modes).
+
+Custom WebViews omit `repository`. Support recipes declare `schemaVersion: 1`, a stable three-part version, and a `repository` matching their checkout. Use lowercase hyphenated slugs and name the source manifest `recipe.json`. The Support WebView ID is its slug. Support CLI and API IDs prefix the type and convert hyphens to underscores, for example `claude-code.cli` uses `cli_claude_code`.
+
+Use optional `iconName` to select a component from the [provider icon registry](../src/renderer/utils/providerTheme.ts), for example `Bot`, `Infinity`, or `Terminal`. Older recipes and unknown names use a fallback icon.
+
+### Start from a supported provider
+
+To edit an existing provider, clone its repository into the matching folder, for example:
+
+```sh
+git clone https://github.com/transgentic/openai.api.git recipes/openai.api
+git -C recipes/openai.api status
+```
+
+| Authoring path | Contract and verification |
+| --- | --- |
+| WebView | Follow the [ChatGPT WebView](https://github.com/transgentic/chatgpt.webview) and the [WebView schema and validator](../src/shared/types/recipe.ts). Check the provider in the Hub and test authentication and extraction with an authorized session. |
+| CLI | Match the registered adapter ID and executable, as in [Claude Code CLI](https://github.com/transgentic/claude-code.cli). The host must implement a new executable adapter before its recipe can activate it. Verify the recipe in the catalog’s CLI group, then check executable discovery in CLI settings. |
+| Cloud API | The cloud reader supports `protocol: "openai"`. Provide a compatible endpoint or declare `endpointSource: "user"` for a deployment-specific URL. Set a default model when appropriate. Enter credentials through provider settings. Compare [OpenAI](https://github.com/transgentic/openai.api) with [Azure AI](https://github.com/transgentic/azure-ai.api). For media, match a supported operation and its models in the runtime reader, then verify a request for that mode. Check provider registration in the Hub. |
+| Local API | [Ollama](https://github.com/transgentic/ollama-local.api) uses preset and protocol `ollama`. [LM Studio](https://github.com/transgentic/lmstudio-local.api) uses preset `lmstudio` and protocol `openai`. Supply the matching repository, title, description and loopback origin. Check the preset inside **Local LLM**, then test model discovery against a running engine. Another engine requires host changes to the preset registry, reader, and runtime support. |
+
+The [Support recipe readers](../src/main/registry/officialRecipes.ts) enforce CLI, cloud, and local contracts. Restart `npm run dev` after edits to rebuild the workspace snapshot. A developer can test visibility without signing in. Verify inference separately before claiming that a provider or model works.
+
+### Publish and verify a Support recipe
+
+Use the matching public provider repository as the reference for `.github/workflows/release.yml` **and** `.github/release.py`. Work in the independent provider repository. On an authorized push to its `main`, the workflow validates identity and reserves a stable version tag. If the requested version is already taken by another commit, the script advances the patch version. It writes the tag version into the released JSON and publishes the asset under the exact repository-based filename.
+
+Verify the published GitHub release has the expected tag, asset name, and SHA-256 digest. Test `npm start` under a clean OS user or isolated profile **with an empty asset directory**. Refresh the catalog, confirm the provider offers **Download**, install it, then restart and confirm **Installed** persists. Normal startup reads installed releases and custom imports. Development checkout discovery is exclusive to the development launcher.
+
+### Use an agent to author a recipe
+
+Open the **Transgentic root** in Codex and invoke `$transgentic-recipe-authoring`. In another coding agent, ask it to read the [project skill](../.agents/skills/transgentic-recipe-authoring/SKILL.md). Example prompt:
+
+> Create a local custom WebView named Example Chat from the tracked template. Check its identity and selectors, verify it appears in the development Hub, and tell me what still requires a live account. Keep the work local.
+
+## Support provider repositories
+
+For development, keep each independent checkout under the project’s `recipes/` folder. For example, run `git -C recipes/openai.api status` from the project root. Each checkout owns its release workflow at `.github/workflows/release.yml`. The root repository ignores these checkouts and tracks the authoring template at `recipes/examples/custom-chat.recipe.json`.
+
+`npm run dev` discovers typed checkout folders at startup, including custom WebViews. Restart it after editing a recipe. The development launcher uses a separate Electron profile and a temporary recipe snapshot. The catalog shows a Develop badge for each workspace recipe. Normal launches and packaged apps use installed releases.
+
+The catalog reads titles and icons from the tagged manifest. The desktop installs downloaded assets at `Recipes/Support/<repository>/recipe.json` under the configured storage directory (by default `~/Documents/Transgentic/` on macOS). Workspace edits reach installed providers through the release and catalog update process.
+
+Each repository publishes a versioned JSON release asset. The suffix identifies the provider type. The desktop groups local API engines under **Local LLM** and also offers them inside the local configuration modal.
+
+| Catalog group | Recipe repositories |
+| --- | --- |
+| WebView | [chatgpt.webview](https://github.com/transgentic/chatgpt.webview), [claude.webview](https://github.com/transgentic/claude.webview), [gemini.webview](https://github.com/transgentic/gemini.webview), [grok.webview](https://github.com/transgentic/grok.webview), [meta.webview](https://github.com/transgentic/meta.webview) |
+| CLI | [antigravity.cli](https://github.com/transgentic/antigravity.cli), [claude-code.cli](https://github.com/transgentic/claude-code.cli), [codex.cli](https://github.com/transgentic/codex.cli), [grok.cli](https://github.com/transgentic/grok.cli) |
+| Cloud API | [alibaba-cloud.api](https://github.com/transgentic/alibaba-cloud.api), [amazon-bedrock.api](https://github.com/transgentic/amazon-bedrock.api), [azure-ai.api](https://github.com/transgentic/azure-ai.api), [byteplus.api](https://github.com/transgentic/byteplus.api), [claude.api](https://github.com/transgentic/claude.api), [cohere.api](https://github.com/transgentic/cohere.api), [deepseek.api](https://github.com/transgentic/deepseek.api), [google-ai-studio.api](https://github.com/transgentic/google-ai-studio.api), [groq.api](https://github.com/transgentic/groq.api), [meta-model.api](https://github.com/transgentic/meta-model.api), [mistral.api](https://github.com/transgentic/mistral.api), [openai.api](https://github.com/transgentic/openai.api), [openrouter.api](https://github.com/transgentic/openrouter.api), [qwen-cloud.api](https://github.com/transgentic/qwen-cloud.api), [together-ai.api](https://github.com/transgentic/together-ai.api), [xai.api](https://github.com/transgentic/xai.api) |
+| Local LLM | [lmstudio-local.api](https://github.com/transgentic/lmstudio-local.api), [ollama-local.api](https://github.com/transgentic/ollama-local.api) |
+
+Use **Download** to install a provider, **Refresh** to check for new releases, and **Update** to install one. If configured recipes are missing after an upgrade or storage change, choose **Restore configured providers**. Installed recipes remain on disk between launches. The catalog can show cached release information when GitHub is unavailable. Downloads still need network access.
 
 ## How recipes work
 
@@ -38,7 +120,7 @@ Reload the updated Transgentic Sync extension and restart the rebuilt desktop ap
 
 Image and video generation use prompt-directed configuration and are enabled after successful Electron MCP execution and validated WebP/MP4 downloads. Explicit duration, quality and aspect-ratio settings are not advertised. A single PNG, JPEG or WebP reference image is supported for text requests, image editing and image-to-video. Upload readiness must remain confirmed for eight seconds before typing, because the inline thumbnail can appear before Meta finishes processing it. Prompt insertion preserves inline references, and output extraction distinguishes generated tiles and edited comparison outputs from reference previews. Documents, video-file uploads, multiple references, Temporary Chat and Music are not enabled.
 
-The shared Chrome authentication extension is version 1.2.1. Build its local archive with `npm run build:extension`, or reload `extensions/transgentic-sync` as the existing unpacked extension. Desktop download and installer resources use the matching archive. Published release links remain unchanged until a release is published.
+The shared Chrome authentication extension is version 1.2.2. Build its local archive with `npm run build:extension`, or reload `extensions/transgentic-sync` as the existing unpacked extension. Desktop download and installer resources use the matching archive. Published release links remain unchanged until a release is published.
 
 See [image-to-video verification](reports/meta-ai-image-to-video-2026-11-05.md) and the [Meta AI compatibility report](reports/meta-ai-integration-2026-11-04.md) for the observed browser behavior and remaining runtime checks.
 
@@ -219,9 +301,10 @@ The configured storage root (default: `~/Documents/Transgentic`) groups custom r
 │   ├── Videos/     # Downloaded MP4 videos
 │   └── Music/      # Downloaded MP3/WAV music tracks
 └── Recipes/
-    ├── Custom/     # User-installed recipes (<id>.json)
-    ├── Healed/     # Self-healed active selector overrides (<id>.json)
-    └── History/    # Versioned historical snapshots (<id>.v<version>_<timestamp>.json)
+    ├── Support/    # <repository>/recipe.json
+    ├── Custom/     # User-installed recipes (<id>.webview/recipe.json)
+    ├── Healed/     # Self-healed active selector overrides (<id>.webview/recipe.json)
+    └── History/    # Selector repair snapshots and Support/<repository>/<version>.recipe.json
 ```
 
 - **Media paths**:
@@ -243,9 +326,9 @@ The configured storage root (default: `~/Documents/Transgentic`) groups custom r
 Selector repair can attempt the following when a provider interface changes and a suitable local model is configured. These are recovery steps, not a guarantee of a working repair:
 
 1. **DOM Landmark Watchdog**: Detects missing or non-responsive input composers, send buttons, or response containers.
-2. **History Snapshot**: Archives the pre-repair recipe to `Recipes/History/<id>.v<version>_<timestamp>.json`.
+2. **History Snapshot**: Archives the pre-repair recipe to `Recipes/History/<id>.webview/<id>.v<version>_<timestamp>.json`.
 3. **Local LLM DOM Repair**: Transgentic sends a DOM snapshot to your configured Local LLM (Ollama, LM Studio) to identify the updated element selectors.
-4. **Live Hot-Reload**: Writes the repaired recipe to `Recipes/Healed/<id>.json`, bumps the version (`1.0.1`), and reloads the active Electron webview adapter in memory without restarting the application. Repair can fail or select the wrong element; inspect the result before relying on it.
+4. **Live Hot-Reload**: Writes the repaired recipe to `Recipes/Healed/<id>.webview/recipe.json`, bumps the version (`1.0.1`), and reloads the active Electron webview adapter in memory without restarting the application. Repair can fail or select the wrong element; inspect the result before relying on it.
 
 ## Temporary Chat personalization
 

@@ -20,6 +20,7 @@
       <div class="port-badge offline" id="portStatus">
         <span class="pulse-dot"></span>
         <span class="port-text" id="portText">OFFLINE</span>
+        <label class="badge-port port-text">:<input id="gatewayPort" aria-label="Desktop port" title="Edit desktop port (1024–65535)" type="text" inputmode="numeric" maxlength="5" autocomplete="off" spellcheck="false" disabled></label>
       </div>
     </header>
 
@@ -30,7 +31,7 @@
       </div>
       <div class="offline-content">
         <div class="offline-title">Transgentic App is Offline</div>
-        <div class="offline-subtitle">Launch Transgentic on this computer to sync sessions.</div>
+        <div class="offline-subtitle">Open Transgentic and match the desktop port to the port shown in the Hub.</div>
       </div>
     </div>
 
@@ -364,12 +365,13 @@
         <span>100% Local Bridge</span>
       </div>
       <div class="footer-disclaimer">
-        <span><strong>Local Privacy Notice:</strong> This extension communicates exclusively with the local Transgentic app (<code>127.0.0.1:58420</code>). Session synchronization sends cookies to the local app; authenticated web sessions send the relevant cookies to their provider. Transgentic is an independent utility and is not affiliated with or endorsed by Google, OpenAI, Anthropic, or xAI.</span>
+        <span><strong>Local Privacy Notice:</strong> This extension communicates exclusively with the local Transgentic app (<code id="gatewayAddress">127.0.0.1:58420</code>). Session synchronization sends cookies to the local app; authenticated web sessions send the relevant cookies to their provider. Transgentic is an independent utility and is not affiliated with or endorsed by Google, OpenAI, Anthropic, or xAI.</span>
       </div>
     </footer>
   </div>
 
   <script src="gemini-session.js"></script>
+  <script src="gateway.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

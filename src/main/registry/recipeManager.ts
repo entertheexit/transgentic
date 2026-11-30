@@ -22,6 +22,34 @@ import { LocalLlmClient } from '../localllm/localLlmClient.js';
 import { getDefaultAssetsDirectory } from '../storage/assetManager.js';
 import { confirmRecipeInstallation } from './recipeConsent.js';
 
+import { manifestPath, migrateRecipeLayout, migrateTypedWebviews, providerDirectory, webviewFolder, writeRecipeFile } from './recipeStorage.js';
+
+/** Keep the original bytes for recovery, including when a newer typed file already exists. */
+function migrateWebviewFiles(directory: string): void {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.endsWith('.webview.recipe.json')) continue;
+    const source = path.join(directory, entry.name);
+    try {
+      const raw = JSON.parse(fs.readFileSync(source, 'utf8'));
+      const result = validateCustomRecipe(structuredClone(raw));
+      if (!result.recipe) continue;
+      const target = manifestPath(directory, webviewFolder(result.recipe.id), true);
+      if (fs.existsSync(target)) {
+        console.warn('[Recipes] Keeping existing recipe and archiving legacy file:', entry.name);
+      } else {
+        writeRecipeFile(target, { ...raw, providerType: 'webview' });
+      }
+      const backups = path.join(directory, 'Legacy');
+      fs.mkdirSync(backups, { recursive: true });
+      let backup = path.join(backups, entry.name);
+      for (let suffix = 1; fs.existsSync(backup); suffix++) backup = path.join(backups, entry.name + '.' + suffix);
+      fs.renameSync(source, backup);
+    } catch (error) {
+      console.warn('[RecipeManager] Could not migrate', entry.name, error instanceof Error ? error.message : error);
+    }
+  }
+}
+
 export class RecipeManager {
   private static instance: RecipeManager | null = null;
 
@@ -36,10 +64,6 @@ export class RecipeManager {
   private healedMap: Map<string, CustomRecipe> = new Map();
   private storageDirectory: string = '';
   private isLoaded: boolean = false;
-
-  constructor() {
-    this.loadPersistedRecipes();
-  }
 
   public setStorageDirectory(newDir: string): void {
     if (newDir && typeof newDir === 'string') {
@@ -58,8 +82,15 @@ export class RecipeManager {
     return getDefaultAssetsDirectory();
   }
 
+  public getDevelopmentRecipeSnapshot(): string | undefined {
+    if (app?.isPackaged === false && process.env.VITE_DEV_SERVER_URL &&
+        process.env.TRANSGENTIC_DEV_RECIPES && app.getPath('userData') === path.join(app.getAppPath(), '.transgentic-dev')) {
+      return process.env.TRANSGENTIC_DEV_RECIPES;
+    }
+  }
+
   public getRecipesDirectory(): string {
-    return path.join(this.getStorageDirectory(), 'Recipes');
+    return this.getDevelopmentRecipeSnapshot() || path.join(this.getStorageDirectory(), 'Recipes');
   }
 
   public getCustomDirectory(): string {
@@ -109,17 +140,20 @@ export class RecipeManager {
     this.healedMap.clear();
     this.ensureDirectoriesExist();
 
+    migrateRecipeLayout(this.getRecipesDirectory());
     const customDir = this.getCustomDirectory();
     const healedDir = this.getHealedDirectory();
 
     // 1. Load standalone recipe JSON files from Recipes/Custom/
     if (fs.existsSync(customDir)) {
       try {
-        const files = fs.readdirSync(customDir);
+        migrateTypedWebviews(customDir);
+        migrateWebviewFiles(customDir);
+        const files = fs.readdirSync(customDir).sort();
         for (const file of files) {
-          if (file.endsWith('.json')) {
+          if (file.endsWith('.webview')) {
             try {
-              const raw = fs.readFileSync(path.join(customDir, file), 'utf-8');
+              const raw = fs.readFileSync(manifestPath(customDir, file), 'utf-8');
               const parsed = JSON.parse(raw);
               const val = validateCustomRecipe(parsed);
               if (val.valid && val.recipe) {
@@ -134,11 +168,13 @@ export class RecipeManager {
     // 2. Load healed overrides from Recipes/Healed/
     if (fs.existsSync(healedDir)) {
       try {
-        const files = fs.readdirSync(healedDir);
+        migrateTypedWebviews(healedDir);
+        migrateWebviewFiles(healedDir);
+        const files = fs.readdirSync(healedDir).sort();
         for (const file of files) {
-          if (file.endsWith('.json')) {
+          if (file.endsWith('.webview')) {
             try {
-              const raw = fs.readFileSync(path.join(healedDir, file), 'utf-8');
+              const raw = fs.readFileSync(manifestPath(healedDir, file), 'utf-8');
               const parsed = JSON.parse(raw);
               const val = validateCustomRecipe(parsed);
               if (val.valid && val.recipe) {
@@ -155,58 +191,31 @@ export class RecipeManager {
     // 3. Legacy file check & migration from userData/recipes/custom_recipes.json
     const legacyPath = this.getStoragePath();
     try {
-      if (fs.existsSync(legacyPath)) {
+      if (!this.getDevelopmentRecipeSnapshot() && fs.existsSync(legacyPath)) {
         const raw = fs.readFileSync(legacyPath, 'utf-8');
-        if (raw && raw.trim().length > 0) {
-          const parsed = JSON.parse(raw);
-          const list: CustomRecipe[] = Array.isArray(parsed) ? parsed : parsed.recipes || [];
-          for (const item of list) {
-            const val = validateCustomRecipe(item);
-            if (val.valid && val.recipe) {
-              if (!this.recipesMap.has(val.recipe.id)) {
-                this.recipesMap.set(val.recipe.id, val.recipe);
-                // Migrate to standalone file
-                try {
-                  const targetFile = path.join(customDir, `${val.recipe.id.replace(/^custom_|^recipe_/, '')}.json`);
-                  fs.writeFileSync(targetFile, JSON.stringify(val.recipe, null, 2), 'utf-8');
-                } catch {}
-              }
-            }
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed) ? parsed : parsed.recipes;
+        if (!Array.isArray(list)) throw new Error('Expected a recipe list');
+        for (const item of list) {
+          const { recipe } = validateCustomRecipe(item);
+          if (!recipe || this.recipesMap.has(recipe.id)) continue;
+          const file = manifestPath(customDir, webviewFolder(recipe.id), true);
+          if (fs.existsSync(file)) {
+            console.warn('[Recipes] Preserved existing recipe at', file);
+            continue;
           }
+          writeRecipeFile(file, recipe);
+          this.recipesMap.set(recipe.id, recipe);
         }
+        let backup = legacyPath + '.migrated';
+        for (let i = 1; fs.existsSync(backup); i++) backup = legacyPath + '.migrated.' + i;
+        fs.renameSync(legacyPath, backup);
       }
     } catch (err: any) {
       console.warn('[RecipeManager] Notice reading legacy custom recipes:', err?.message || err);
     }
 
     return Array.from(this.recipesMap.values());
-  }
-
-  public savePersistedRecipes(): void {
-    this.ensureDirectoriesExist();
-    const customDir = this.getCustomDirectory();
-
-    // 1. Save standalone files in Recipes/Custom/
-    for (const recipe of this.recipesMap.values()) {
-      try {
-        const cleanId = recipe.id.replace(/^custom_|^recipe_/, '');
-        const targetFile = path.join(customDir, `${cleanId}.json`);
-        fs.writeFileSync(targetFile, JSON.stringify(recipe, null, 2), 'utf-8');
-      } catch {}
-    }
-
-    // 2. Also keep legacy index file updated for backward compatibility
-    const filePath = this.getStoragePath();
-    try {
-      const dir = path.dirname(filePath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      const list = Array.from(this.recipesMap.values());
-      fs.writeFileSync(filePath, JSON.stringify(list, null, 2), 'utf-8');
-    } catch (err: any) {
-      console.error('[RecipeManager] Failed to persist custom recipes index:', err?.message || err);
-    }
   }
 
   public getCustomRecipes(): CustomRecipe[] {
@@ -329,12 +338,14 @@ export class RecipeManager {
     await confirmRecipeInstallation(recipe);
     const cleanId = recipe.id.replace(/^custom_|^recipe_/, '');
     const original = this.recipesMap.get(recipe.id) || this.recipesMap.get(cleanId);
-    if (original) original.disclaimerAcceptance = recipe.disclaimerAcceptance;
+    if (original) {
+      original.disclaimerAcceptance = recipe.disclaimerAcceptance;
+      writeRecipeFile(manifestPath(this.getCustomDirectory(), webviewFolder(cleanId), true), original);
+    }
     if (this.healedMap.has(recipe.id) || this.healedMap.has(cleanId)) {
       this.ensureDirectoriesExist();
-      fs.writeFileSync(path.join(this.getHealedDirectory(), `${cleanId}.json`), JSON.stringify(recipe, null, 2), 'utf8');
+      writeRecipeFile(manifestPath(this.getHealedDirectory(), webviewFolder(cleanId), true), recipe);
     }
-    this.savePersistedRecipes();
   }
 
   /**
@@ -364,14 +375,13 @@ export class RecipeManager {
       recipe.version = '1.0.0';
     }
 
-    // 1. Save in recipe store and persist locally as standalone file in Recipes/Custom/<cleanId>.json
+    writeRecipeFile(manifestPath(this.getCustomDirectory(), webviewFolder(cleanId), true), recipe);
     this.recipesMap.set(recipe.id, recipe);
     this.recipesMap.set(cleanId, recipe);
-    this.savePersistedRecipes();
 
     // 2. Archive initial first version in Recipes/History/ if no historical snapshot exists yet
     this.ensureDirectoriesExist();
-    const historyDir = this.getHistoryDirectory();
+    const historyDir = providerDirectory(this.getHistoryDirectory(), webviewFolder(cleanId), true);
     try {
       const existingHistory = fs.existsSync(historyDir)
         ? fs.readdirSync(historyDir).filter((f) => f.startsWith(`${cleanId}.v`) && f.endsWith('.json'))
@@ -509,7 +519,7 @@ export class RecipeManager {
       defaultModelId: modelsDef.some(model => model.id === existing?.defaultModelId)
         ? existing!.defaultModelId : modelsDef[0]?.id || 'default',
       accentColor: existing?.accentColor || 'teal',
-      iconName: existing?.iconName || 'Globe',
+      iconName: recipe.iconName || 'Globe',
       theme: existing?.theme || {
         iconName: 'Globe',
         accentColor: 'teal',
@@ -540,13 +550,15 @@ export class RecipeManager {
       return false;
     }
 
+    const targetFile = manifestPath(this.getCustomDirectory(), webviewFolder(cleanId), true);
+    if (fs.existsSync(targetFile)) {
+      fs.unlinkSync(targetFile);
+      const folder = path.dirname(targetFile);
+      if (!fs.readdirSync(folder).length) fs.rmdirSync(folder);
+    }
+
     this.recipesMap.delete(cleanId);
     this.recipesMap.delete(recipeId);
-    const targetFile = path.join(this.getCustomDirectory(), `${cleanId}.json`);
-    if (fs.existsSync(targetFile)) {
-      try { fs.unlinkSync(targetFile); } catch {}
-    }
-    this.savePersistedRecipes();
 
     // Remove from Manifest
     const manifest = ServiceManifestManager.getManifest();
@@ -564,9 +576,45 @@ export class RecipeManager {
   /**
    * Initializes all saved recipes at app startup.
    */
+  public loadOfficialWebviews(): void {
+    const directory = path.join(this.getRecipesDirectory(), 'Support');
+    const next: Record<string, CustomRecipe> = Object.create(null);
+    for (const file of fs.existsSync(directory) ? fs.readdirSync(directory) : []) {
+      if (!file.endsWith('.webview')) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(manifestPath(directory, file), 'utf8'));
+        if (raw.providerType !== 'webview' || raw.repository !== raw.id + '.webview' || file !== raw.repository) {
+          throw new Error('Invalid installed recipe identity');
+        }
+        const validated = validateCustomRecipe(raw);
+        if (!validated.recipe) throw new Error(validated.errors.join(', '));
+        next[raw.id] = validated.recipe;
+      } catch (error) {
+        console.warn('[Recipes] Cannot load', file, error instanceof Error ? error.message : error);
+      }
+    }
+    for (const id of Object.keys(BUILTIN_RECIPES)) {
+      if (!next[id]) globalSessionManager.unregisterAdapter(id);
+      delete BUILTIN_RECIPES[id];
+    }
+    Object.assign(BUILTIN_RECIPES, next);
+    const services = ServiceManifestManager.getManifest().services;
+    for (const recipe of Object.values(next)) {
+      const service = services[recipe.id];
+      if (service) service.iconName = recipe.iconName || (recipe.id === 'meta' ? 'Infinity' : service.theme?.iconName);
+    }
+    ServiceManifestManager.setRecipeAvailability(BUILTIN_PROVIDER_IDS, Object.keys(next));
+  }
+
   public initializeAllCustomRecipes(): void {
     const recipes = this.loadPersistedRecipes();
-    for (const providerId of [...BUILTIN_PROVIDER_IDS]) {
+    if (this.getDevelopmentRecipeSnapshot()) {
+      const customIds = Object.keys(ServiceManifestManager.getManifest().services)
+        .filter(id => /^(webview_|custom_|recipe_)/.test(id));
+      const available = recipes.map(recipe => /^(webview_|custom_)/.test(recipe.id) ? recipe.id : 'custom_' + recipe.id);
+      ServiceManifestManager.setRecipeAvailability(customIds, available);
+    }
+    for (const providerId of Object.keys(BUILTIN_RECIPES)) {
       const effectiveRecipe = this.getRecipe(providerId);
       if (effectiveRecipe) globalSessionManager.registerAdapter(new CustomRecipeAdapter(effectiveRecipe));
     }
@@ -619,7 +667,7 @@ export class RecipeManager {
     // 1. Archive current version to History
     this.ensureDirectoriesExist();
     const historyFile = path.join(
-      this.getHistoryDirectory(),
+      providerDirectory(this.getHistoryDirectory(), webviewFolder(cleanId), true),
       `${cleanId}.v${current.version || '1.0.0'}_${Date.now()}.json`
     );
     try {
@@ -682,16 +730,15 @@ export class RecipeManager {
 
     // 3. Save to disk
     if (isBuiltin) {
-      const healedFile = path.join(this.getHealedDirectory(), `${cleanId}.json`);
-      fs.writeFileSync(healedFile, JSON.stringify(updatedRecipe, null, 2), 'utf-8');
+      const healedFile = manifestPath(this.getHealedDirectory(), webviewFolder(cleanId), true);
+      writeRecipeFile(healedFile, updatedRecipe);
       this.healedMap.set(cleanId, updatedRecipe);
       this.healedMap.set(providerId, updatedRecipe);
     } else {
-      const customFile = path.join(this.getCustomDirectory(), `${cleanId}.json`);
-      fs.writeFileSync(customFile, JSON.stringify(updatedRecipe, null, 2), 'utf-8');
+      const customFile = manifestPath(this.getCustomDirectory(), webviewFolder(cleanId), true);
+      writeRecipeFile(customFile, updatedRecipe);
       this.recipesMap.set(current.id, updatedRecipe);
       this.recipesMap.set(cleanId, updatedRecipe);
-      this.savePersistedRecipes();
     }
 
     // 4. Update manifest and session adapter
@@ -720,13 +767,16 @@ export class RecipeManager {
       throw new Error(`Reset to default is only applicable to built-in providers (${cleanId} is custom).`);
     }
 
-    const healedFile = path.join(this.getHealedDirectory(), `${cleanId}.json`);
+    const defaultRecipe = BUILTIN_RECIPES[cleanId];
+    if (!defaultRecipe) throw new Error('Download this provider recipe before resetting it.');
+
+    const healedFile = manifestPath(this.getHealedDirectory(), webviewFolder(cleanId), true);
     if (fs.existsSync(healedFile)) {
       // Archive before deleting
       try {
         const currentHealed = JSON.parse(fs.readFileSync(healedFile, 'utf-8'));
         const historyFile = path.join(
-          this.getHistoryDirectory(),
+          providerDirectory(this.getHistoryDirectory(), webviewFolder(cleanId), true),
           `${cleanId}.v${currentHealed.version || 'healed'}_before_reset_${Date.now()}.json`
         );
         fs.writeFileSync(historyFile, JSON.stringify(currentHealed, null, 2), 'utf-8');
@@ -739,7 +789,6 @@ export class RecipeManager {
     this.healedMap.delete(cleanId);
     this.healedMap.delete(providerId);
 
-    const defaultRecipe = (BUILTIN_RECIPES as any)[cleanId];
     this.syncRecipeToManifest(defaultRecipe, cleanId as ProviderId, defaultRecipe.partition || `persist:transgentic_${cleanId}`);
     const existingReset = globalSessionManager.getAdapter(cleanId as ProviderId) || globalSessionManager.getAdapter(providerId);
     if (existingReset && (existingReset as any).recipe) {
@@ -763,7 +812,7 @@ export class RecipeManager {
     targetVersion?: string
   ): { success: boolean; recipe: CustomRecipe; message: string } {
     const cleanId = providerId.replace(/^custom_|^recipe_/, '');
-    const historyDir = this.getHistoryDirectory();
+    const historyDir = providerDirectory(this.getHistoryDirectory(), webviewFolder(cleanId), true);
     if (!fs.existsSync(historyDir)) {
       throw new Error(`No history directory found for ${providerId}`);
     }
@@ -792,16 +841,15 @@ export class RecipeManager {
     const isBuiltin = isBuiltinProvider(cleanId);
 
     if (isBuiltin) {
-      const healedFile = path.join(this.getHealedDirectory(), `${cleanId}.json`);
-      fs.writeFileSync(healedFile, JSON.stringify(restoredRecipe, null, 2), 'utf-8');
+      const healedFile = manifestPath(this.getHealedDirectory(), webviewFolder(cleanId), true);
+      writeRecipeFile(healedFile, restoredRecipe);
       this.healedMap.set(cleanId, restoredRecipe);
       this.healedMap.set(providerId, restoredRecipe);
     } else {
-      const customFile = path.join(this.getCustomDirectory(), `${cleanId}.json`);
-      fs.writeFileSync(customFile, JSON.stringify(restoredRecipe, null, 2), 'utf-8');
+      const customFile = manifestPath(this.getCustomDirectory(), webviewFolder(cleanId), true);
+      writeRecipeFile(customFile, restoredRecipe);
       this.recipesMap.set(restoredRecipe.id, restoredRecipe);
       this.recipesMap.set(cleanId, restoredRecipe);
-      this.savePersistedRecipes();
     }
 
     this.syncRecipeToManifest(restoredRecipe, providerId, restoredRecipe.partition || PartitionLifecycleManager.getPartitionKey(providerId));
@@ -826,7 +874,7 @@ export class RecipeManager {
     providerId: ProviderId
   ): Array<{ version: string; healedAt?: string; healer?: string; changelog?: string[]; timestamp: number; filename: string; path: string }> {
     const cleanId = providerId.replace(/^custom_|^recipe_/, '');
-    const historyDir = this.getHistoryDirectory();
+    const historyDir = providerDirectory(this.getHistoryDirectory(), webviewFolder(cleanId), true);
     if (!fs.existsSync(historyDir)) {
       return [];
     }

@@ -15,6 +15,7 @@ export const DEFAULT_TIMEOUT_BUDGETS: Record<RouteMode, number> = {
   image: 120_000,
   video: 420_000,
   music: 420_000,
+  audio: 120_000,
 };
 
 export interface TimeoutSettings {

@@ -1,7 +1,7 @@
 import type { CustomRecipe, RecipeElementLocator } from './types/recipe.js';
 import { ATTACHMENT_LIMITS } from './attachments.js';
 
-export type MediaMode = 'image' | 'video' | 'music';
+export type MediaMode = 'image' | 'video' | 'music' | 'audio';
 export type MediaValue = string | number | boolean;
 export type MediaSettings = Record<string, MediaValue>;
 export interface MediaPreferences { settings?: MediaSettings; provider_settings?: Record<string, MediaSettings> }

@@ -195,9 +195,9 @@ export const LogStream: React.FC<LogStreamProps> = ({
           </div>
 
           <div className="flex min-w-[140px] max-w-[190px] flex-1 items-center gap-0.5 rounded-2xl border border-white/10 bg-black/50 p-1 shadow-inner backdrop-blur-md" role="tablist" aria-label="Conversation log category">
-            {(['normal', 'temporary'] as const).map((tab, idx) => (
+            {(['normal', 'temporary'] as const).map(tab => (
               <button key={tab} type="button" role="tab" aria-selected={category === tab} aria-controls="conversation-log-feed" id={`conversation-log-${tab}-tab`}
-                onClick={() => { soundFx.playModeSwitch(idx); setShowClearConfirm(false); void onSelectCategory(tab); }}
+                onClick={() => { soundFx.playClick(); setShowClearConfirm(false); void onSelectCategory(tab); }}
                 className={`flex min-w-0 flex-1 items-center justify-center gap-1 rounded-xl border px-2 py-1.5 text-[10px] font-mono font-semibold transition-all duration-200 ${category === tab
                   ? 'border-cyan-500/40 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 shadow-[0_0_12px_rgba(0,242,254,0.25)]'
                   : 'border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'}`}>

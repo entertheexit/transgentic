@@ -1,3 +1,4 @@
+import { cloudRecipeBaseUrl } from '../../shared/recipeCatalog.js';
 import { LocalLLMConfig } from '../../shared/types.js';
 import fs from 'node:fs';
 import type { StagedAttachment } from '../../shared/attachments.js';
@@ -18,9 +19,10 @@ export class LocalLlmClient {
   public static async fetchModels(
     baseUrl: string,
     preset: 'ollama' | 'lmstudio' | 'custom' = 'ollama',
-    apiKey?: string
+    apiKey?: string,
+    exactApiBase = false,
   ): Promise<string[]> {
-    const normUrl = this.normalizeBaseUrl(baseUrl);
+    const normUrl = exactApiBase ? cloudRecipeBaseUrl(baseUrl) : this.normalizeBaseUrl(baseUrl);
     const models: string[] = [];
 
     if (preset === 'ollama') {
@@ -53,7 +55,7 @@ export class LocalLlmClient {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 4000);
       const base = normUrl.replace(/\/chat\/completions$/i, '');
-      const modelsUrl = base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`;
+      const modelsUrl = exactApiBase || base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`;
       const res = await fetch(modelsUrl, {
         redirect: 'error',
         signal: controller.signal,

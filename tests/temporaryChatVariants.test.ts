@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_RECIPES } from '../src/shared/generated/builtinRecipes.js';
+import { installedWebviews as BUILTIN_RECIPES } from '../src/shared/installedWebviews.js';
 import { validateCustomRecipe } from '../src/shared/types/recipe.js';
 
 describe('temporary chat recipe variants', () => {

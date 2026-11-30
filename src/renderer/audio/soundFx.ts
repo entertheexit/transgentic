@@ -55,24 +55,18 @@ class SoundFxEngine {
   /**
    * Mode switch sound (harmonic pitch glide).
    */
-  public playModeSwitch(modeIndex: number = 0): void {
+  public playModeSwitch(mode: 'general' | 'coding' | 'image' | 'video' | 'music' | 'audio'): void {
     if (!this.enabled) return;
     const ctx = this.getContext();
     if (!ctx) return;
 
-    // 5 distinct ascending harmonic frequencies for each mode:
-    // 0: General (523.25 Hz - C5)
-    // 1: Coding (659.25 Hz - E5)
-    // 2: Image (783.99 Hz - G5)
-    // 3: Video (987.77 Hz - B5)
-    // 4: Audio (1318.51 Hz - E6, distinct high crystalline resonant tone)
-    const frequencies = [523.25, 659.25, 783.99, 987.77, 1318.51];
-    const freq = frequencies[modeIndex % frequencies.length];
+    const frequencies = { general: 523.25, coding: 659.25, image: 783.99, video: 987.77, music: 1318.51, audio: 440 };
+    const freq = frequencies[mode];
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
 
-    osc.type = modeIndex === 4 ? 'sine' : 'triangle';
+    osc.type = mode === 'music' ? 'sine' : 'triangle';
     osc.frequency.setValueAtTime(freq, ctx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(freq * 1.15, ctx.currentTime + 0.08);
 

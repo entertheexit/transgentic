@@ -1,3 +1,5 @@
+import './fixtures/keychain.js';
+import { publicManifest, providerApiKey } from '../src/main/security/providerCredentials.js';
 import { describe, it, expect, beforeEach } from "vitest";
 import { ServiceManifestManager } from "../src/main/registry/serviceManifest.js";
 import { DynamicRouter } from "../src/main/mcp/router.js";
@@ -62,6 +64,15 @@ describe("ServiceManifestManager", () => {
     }
     ServiceManifestManager.setDiscoveredWebModels("gemini", [{ id: "gemini-flash", displayName: "Flash" }]);
     expect(DynamicRouter.resolveTargetModel("gemini", "video", model.id)).toBeNull();
+  });
+
+  it("migrates legacy audio capabilities while preserving current speech and music models", () => {
+    const model = {
+      id: "voice", displayName: "Voice", discoveredAvailable: true, userEnabled: true,
+      mode: "audio" as const, modes: ["audio", "music"] as RouteMode[],
+    };
+    expect(normalizeModelEntryModes(model, true)).toMatchObject({ mode: "music", modes: ["music"] });
+    expect(normalizeModelEntryModes(model)).toEqual(model);
   });
 
   it("normalizes stored Writing model capabilities into shared General capabilities without duplicates", () => {
@@ -144,6 +155,33 @@ describe("ServiceManifestManager", () => {
     expect(ServiceManifestManager.getManifest().services[TEST_WEBVIEW_ID]).toBeUndefined();
   });
 
+  it("preserves cloud API settings and encrypted credentials across recipe updates", () => {
+    const recipe = { repository: 'groq.api', id: 'api_groq', version: '1.0.0', protocol: 'openai' as const,
+      baseUrl: 'https://api.groq.com/openai/v1', title: 'Groq' };
+    try {
+      ServiceManifestManager.activateCloudRecipe(recipe);
+      ServiceManifestManager.updateCustomApiProvider(recipe.id, { apiKey: 'test-secret', defaultModelId: 'chosen' });
+      ServiceManifestManager.activateCloudRecipe({ ...recipe, version: '1.1.0', baseUrl: 'https://other.example' });
+      const entry = ServiceManifestManager.getManifest().services[recipe.id];
+      expect(() => ServiceManifestManager.updateCustomApiProvider(recipe.id, {
+        baseUrl: 'http://api.example/v1', apiKey: 'replacement',
+      })).toThrow('HTTPS');
+      expect(entry.installedRecipeVersion).toBe('1.1.0');
+      expect(entry.baseUrl).toBe(recipe.baseUrl);
+      expect(entry.recipeDefaultBaseUrl).toBe('https://other.example');
+      expect(entry.defaultModelId).toBe('chosen');
+      expect(providerApiKey(entry)).toBe('test-secret');
+      ServiceManifestManager.setInstalledCloudRecipes(new Set());
+      expect(ServiceManifestManager.isServiceEnabled('api_groq')).toBe(false);
+      expect(entry.enabled).toBe(true);
+      ServiceManifestManager.activateCloudRecipe({ ...recipe, version: '1.1.0' });
+      expect(ServiceManifestManager.isServiceEnabled('api_groq')).toBe(true);
+      expect(providerApiKey(entry)).toBe('test-secret');
+    } finally {
+      ServiceManifestManager.deleteProvider(recipe.id);
+    }
+  });
+
   it("should manage custom API providers (add, update, delete)", () => {
     const updatedManifest = ServiceManifestManager.addCustomApiProvider({
       name: "Custom OpenAI Gateway",
@@ -154,6 +192,11 @@ describe("ServiceManifestManager", () => {
     const customApiId = Object.keys(updatedManifest.services).find((id) => id.startsWith("api_"));
     expect(customApiId).toBeDefined();
     const customApi = updatedManifest.services[customApiId!];
+    expect(providerApiKey(customApi)).toBe('sk-test123456');
+    const exposed = publicManifest(updatedManifest).services[customApiId!];
+    expect(exposed.hasApiKey).toBe(true);
+    expect(exposed).not.toHaveProperty('apiKey');
+    expect(exposed).not.toHaveProperty('encryptedApiKey');
     expect(customApi.providerType).toBe("api");
     expect(customApi.name).toBe("Custom OpenAI Gateway");
 

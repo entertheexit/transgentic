@@ -74,11 +74,11 @@ describe('Temporary Chat contracts', () => {
   });
 
   it('defaults General, Writing, and Coding on and media modes off without provider preferences', () => {
-    expect(DEFAULT_TEMPORARY_CHAT).toEqual({ general: true, coding: true, image: false, video: false, music: false });
+    expect(DEFAULT_TEMPORARY_CHAT).toEqual({ general: true, coding: true, image: false, video: false, music: false, audio: false });
     expect(isTemporaryChatPreferred(undefined, 'writing')).toBe(true);
     expect(isTemporaryChatPreferred({ temporaryChat: { ...DEFAULT_TEMPORARY_CHAT, general: false } }, 'general')).toBe(false);
     expect(isTemporaryChatPreferred(undefined, 'image')).toBe(false);
-    expect(normalizeTemporaryChatConfig({ general: false, image: true })).toEqual({ general: false, coding: true, image: true, video: false, music: false });
+    expect(normalizeTemporaryChatConfig({ general: false, image: true })).toEqual({ general: false, coding: true, image: true, video: false, music: false, audio: false });
   });
 
   it('keeps temporary blinding tokens out of the durable vault', () => {

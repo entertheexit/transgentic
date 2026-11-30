@@ -19,6 +19,16 @@ describe('TransgenticMcpServer Integration', () => {
     await server.stop();
   });
 
+  it('rejects an occupied port instead of moving the gateway', async () => {
+    const conflictingServer = new TransgenticMcpServer(testPort);
+    try {
+      await expect(conflictingServer.start()).rejects.toMatchObject({ code: 'EADDRINUSE' });
+      expect(conflictingServer.getPort()).toBe(testPort);
+    } finally {
+      await conflictingServer.stop();
+    }
+  });
+
   it('should respond to /health endpoint without authentication', async () => {
     const res = await fetch(`http://127.0.0.1:${testPort}/health`);
     expect(res.status).toBe(200);
@@ -85,7 +95,7 @@ describe('TransgenticMcpServer Integration', () => {
     expect(toolNames).toContain('generate_video');
     expect(toolNames).toContain('edit_image');
     expect(toolNames).toContain('edit_video');
-    expect(toolNames).not.toContain('generate_audio');
+    expect(toolNames).toContain('generate_audio');
     expect(toolNames).toContain('generate_music');
     expect(toolNames).toContain('get_status');
     const attachmentTools = parsed.result.tools.filter((tool: any) => ['prompt_model', 'ask_chatgpt', 'ask_claude', 'ask_gemini', 'ask_grok', 'ask_meta', 'ask_codex_cli', 'ask_claude_code_cli', 'ask_antigravity_cli', 'ask_grok_cli', 'edit_image', 'edit_video'].includes(tool.name));

@@ -20,8 +20,8 @@
       "filter": ["**/*"]
     },
     {
-      "from": "extensions/transgentic-sync-v1.2.1.zip",
-      "to": "extensions/transgentic-sync-v1.2.1.zip"
+      "from": "extensions/transgentic-sync-v1.2.2.zip",
+      "to": "extensions/transgentic-sync-v1.2.2.zip"
     }
   ],
   "mac": {

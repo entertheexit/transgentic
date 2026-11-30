@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { app } from 'electron';
 import { cliQuotaStatus, CLI_IDS, CLI_DEFINITIONS, defaultCliService, isCliProvider, type CliConfig, type CliModelDiscovery, type CliModelOption, type CliProviderId, type CliRequestOptions, type CliState, type CliStatus, type CliServiceConfig } from '../../shared/cli.js';
 import { cliEnvironment, resolvePolicy, sandboxAvailable, sandboxInvocation, validatedMacUserKeychainPaths } from './executionPolicy.js';
-import { CliProcess } from './processRunner.js';
+import { CliProcess, cliDiagnosticMessage } from './processRunner.js';
 import { adapterArgs, executeAdapter, type CliResult } from './adapters.js';
 import type { StagedAttachment } from '../../shared/attachments.js';
 import { throwIfCancelled } from '../mcp/clientContext.js';
@@ -145,6 +145,28 @@ export class CliRuntimeManager {
   private modelCatalogCache = new Map<CliProviderId, { fingerprint: string; result: CliModelDiscovery; expiresAt: number }>();
   private modelCatalogRequests = new Map<CliProviderId, Promise<CliModelDiscovery>>();
   private listeners = new Set<() => void>();
+  private installedAdapters: Set<CliProviderId>;
+
+  constructor(installed: readonly CliProviderId[] = []) {
+    this.installedAdapters = new Set(installed);
+  }
+
+  setInstalledAdapters(ids: readonly CliProviderId[]) {
+    const next = new Set(ids);
+    for (const id of this.installedAdapters) {
+      if (next.has(id)) continue;
+      this.cancelProvider(id);
+      delete this.statuses[id];
+      this.modelCatalogCache.delete(id);
+    }
+    this.installedAdapters = next;
+    this.emit();
+  }
+
+  private requireRecipe(id: CliProviderId) {
+    if (!this.installedAdapters.has(id)) throw new Error('Download the CLI recipe in Settings → Providers.');
+  }
+
   setConfig(config?: CliConfig) {
     const next = normalizeCliConfig(config);
     if (JSON.stringify(next) !== JSON.stringify(this.config)) {
@@ -156,10 +178,10 @@ export class CliRuntimeManager {
   onUpdate(fn: () => void) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   private emit() { for (const listener of this.listeners) listener(); }
   private setStatus(id: CliProviderId, values: Partial<CliStatus>) { this.statuses[id] = { provider: id, state: 'not_checked', ...this.statuses[id], ...values }; this.emit(); }
-  available(id: CliProviderId): boolean { return sandboxAvailable() && !['missing', 'incompatible', 'authentication_required'].includes(this.statuses[id]?.state || '') && Boolean(resolveExecutable(id, this.config.services[id]?.executablePath)); }
+  available(id: CliProviderId): boolean { return this.installedAdapters.has(id) && sandboxAvailable() && !['missing', 'incompatible', 'authentication_required'].includes(this.statuses[id]?.state || '') && Boolean(resolveExecutable(id, this.config.services[id]?.executablePath)); }
   identity(id: CliProviderId) { return { id: `${id}_native`, alias: `${CLI_DEFINITIONS[id].name} native login` }; }
   getStatuses() {
-    return Object.fromEntries(CLI_IDS.map(id => {
+    return Object.fromEntries([...this.installedAdapters].map(id => {
       const s = this.statuses[id];
       return [id, { id, name: CLI_DEFINITIONS[id].name, url: CLI_DEFINITIONS[id].docs, partition: '',
         state: s?.state === 'busy' ? 'busy' as const : s?.state === 'quota_exhausted' ? 'rate_limited' as const : s?.state === 'ready' ? 'ready' as const : 'disconnected' as const,
@@ -167,6 +189,7 @@ export class CliRuntimeManager {
     }));
   }
   async probe(id: CliProviderId): Promise<CliStatus> {
+    this.requireRecipe(id);
     const executable = resolveExecutable(id, this.config.services[id]?.executablePath);
     if (!executable) { this.setStatus(id, { state: 'missing', executablePath: undefined, version: undefined, message: 'Select an installed native executable.', checkedAt: Date.now() }); return this.statuses[id]!; }
     try {
@@ -185,6 +208,7 @@ export class CliRuntimeManager {
     return this.statuses[id]!;
   }
   async discoverModels(id: CliProviderId, force = false): Promise<CliModelDiscovery> {
+    this.requireRecipe(id);
     const unsupported = (): CliModelDiscovery => ({ provider: id, state: 'unsupported', models: [], message: 'This CLI does not expose a stable model-list command.', fetchedAt: Date.now() });
     if (id === 'cli_claude_code') return unsupported();
     const executable = resolveExecutable(id, this.config.services[id]?.executablePath);
@@ -226,7 +250,17 @@ export class CliRuntimeManager {
     try {
       let models: CliModelOption[] = [];
       if (id === 'cli_codex') {
-        const launch = sandboxInvocation(executable, ['app-server', '--listen', 'stdio://'], policy, scratch, nativeStorage, this.gatewayPort, trustedExecutables, [], [], true);
+        // The isolated catalog server does not need existing conversations.
+        // Reading their rollouts can delay initialization while SQLite backfills them.
+        const codexHistoryPaths = ['sessions', 'archived_sessions', 'history.jsonl', 'session_index.jsonl']
+          .map(entry => path.join(nativeStorage[0], entry));
+        for (const entry of fs.existsSync(nativeStorage[0]) ? fs.readdirSync(nativeStorage[0]) : []) {
+          if (/^thread_history_\d+\.sqlite(?:-shm|-wal)?$/.test(entry)) {
+            codexHistoryPaths.push(path.join(nativeStorage[0], entry));
+          }
+        }
+        const launch = sandboxInvocation(executable, ['app-server', '--listen', 'stdio://'], policy, scratch,
+          nativeStorage, this.gatewayPort, trustedExecutables, [], [], true, codexHistoryPaths);
         proc = new CliProcess(launch.command, launch.args, {
           cwd: scratch,
           env: { ...cliEnvironment(), TMPDIR: scratch, CODEX_SQLITE_HOME: scratch },
@@ -249,6 +283,13 @@ export class CliRuntimeManager {
         const launch = sandboxInvocation(executable, args, policy, scratch, nativeStorage, this.gatewayPort, trustedExecutables, trustedAuthReadFiles, nativeRuntimeRoots, true);
         const result = await execFileAsync(launch.command, launch.args, { cwd: scratch, env: { ...cliEnvironment(), TMPDIR: scratch }, encoding: 'utf8', timeout: 20_000, maxBuffer: 1024 * 1024, windowsHide: true });
         models = parseCliModelText(result.stdout);
+        if (id === 'cli_grok') {
+          const diagnostic = cliDiagnosticMessage(`${result.stderr}\n${result.stdout}`);
+          if (diagnostic || /model refresh failed/i.test(result.stderr)) {
+            return { provider: id, state: 'unverified', models, fetchedAt,
+              message: diagnostic || 'Grok live model discovery failed. Cached models may be unavailable.' };
+          }
+        }
       }
       if (!models.length) return { provider: id, state: 'error', models: [], message: 'The CLI returned no selectable models. You can enter a model manually.', fetchedAt };
       return { provider: id, state: 'available', models, fetchedAt };
@@ -259,8 +300,8 @@ export class CliRuntimeManager {
           if (fs.statSync(cache).size <= 8 * 1024 * 1024) {
             const models = parseCodexPickerCache(JSON.parse(fs.readFileSync(cache, 'utf8')));
             if (models.length) {
-              return { provider: id, state: 'available', models, fetchedAt,
-                message: 'Showing the native Codex picker cache. Live model discovery failed.' };
+              return { provider: id, state: 'unverified', models, fetchedAt,
+                message: 'Codex live model discovery failed. Cached models may be unavailable to the signed-in account.' };
             }
           }
         } catch { /* Keep the discovery error if the native cache is unavailable. */ }
@@ -295,11 +336,12 @@ export class CliRuntimeManager {
     return result.text;
   }
   async testEnabledConnections(ids: readonly CliProviderId[]): Promise<void> {
-    await Promise.allSettled(Array.from(new Set(ids)).map(id => this.testConnection(id)));
+    await Promise.allSettled(Array.from(new Set(ids)).filter(id => this.installedAdapters.has(id)).map(id => this.testConnection(id)));
   }
   async execute(id: CliProviderId, prompt: string, options: {
     reqId: string; conversationKey: string; newThread?: boolean; model?: string; effort?: string; request?: CliRequestOptions; desktop?: boolean; reviewer?: boolean; signal?: AbortSignal; progress?: (message: string) => void; beforeStart?: (signal: AbortSignal) => Promise<void>; attachments?: readonly StagedAttachment[];
   }): Promise<CliResult> {
+    this.requireRecipe(id);
     throwIfCancelled(options.signal);
     const controller = new AbortController();
     const abort = () => controller.abort(); options.signal?.addEventListener('abort', abort, { once: true });

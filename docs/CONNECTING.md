@@ -48,6 +48,8 @@ Download the **[Transgentic Sync Chrome extension ZIP](https://github.com/entert
 3. Select the extracted extension directory containing `manifest.json`.
 4. Open the intended provider account and use **Sync Active Session**.
 
+In Sync 1.2.2 and later, click the port number in the online or offline badge and enter the port shown in the Transgentic Hub. Press **Enter** or click away to apply. The default is 58420. Each Chrome profile remembers its own port.
+
 A source checkout is not required. For custom development, the extension source is in [extensions/transgentic-sync](../extensions/transgentic-sync). Follow the in-app setup instructions for the build you are using.
 
 Synchronization imports session data into the desktop's provider partition. Chrome does not need to remain open after synchronization, but the provider may later require login or verification. Treat synchronized sessions as sensitive account access.

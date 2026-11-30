@@ -10,7 +10,7 @@ Start the public repository from an empty directory. Copy only the reviewed sour
 
 Keep private recipes and runtime data outside the published tree. `workspace/`, `backup/`, runtime recipe folders, logs, account/session files, and local MCP client configurations are ignored. Ignoring a file does not remove an already tracked copy.
 
-Run `npm run check:publication` before committing. This checks tracked files plus unignored new files, omitting pending deletions. It derives private provider identifiers from local `workspace/recipes/*.json`; optionally set `PRIVATE_PROVIDER_TERMS` to a comma-separated list of additional private identifiers. The check reports filenames without printing matching secrets. It is a targeted check, not a guarantee that every possible secret has been detected.
+Run `npm run check:publication` before committing. This checks tracked files plus unignored new files, omitting pending deletions. It derives private provider identifiers from local `recipes/<provider>.webview/recipe.json`; optionally set `PRIVATE_PROVIDER_TERMS` to a comma-separated list of additional private identifiers. The check reports filenames without printing matching secrets. It is a targeted check, not a guarantee that every possible secret has been detected.
 
 Run tests in an isolated copy: existing integration tests write runtime JSON to their working directory. Do not run them against a working checkout containing personal runtime data.
 

@@ -153,7 +153,7 @@ describe('DynamicRouter', () => {
     const legacyAudio = { mode: 'audio', primary: 'gemini', fallbacks: ['chatgpt'] };
     const migrated = DynamicRouter.migrateRouteMatrix({ main: { audio: legacyAudio }, co: { audio: legacyAudio } });
     expect(migrated.main.music).toMatchObject({ mode: 'music', primary: 'gemini', fallbacks: ['chatgpt'] });
-    expect(migrated.main).not.toHaveProperty('audio');
+    expect(migrated.main.audio.primary).toBe('api_openai');
 
     const explicitMusic = { mode: 'music', primary: 'grok', fallbacks: [] };
     const musicWins = DynamicRouter.migrateRouteMatrix({ main: { audio: legacyAudio, music: explicitMusic }, co: {} });
@@ -165,9 +165,9 @@ describe('DynamicRouter', () => {
     expect(normalizeTaskMode('writing')).toBe('writing');
     expect(normalizeRouteMode('writing')).toBe('general');
     expect(normalizeModeFlags({ writing: false, coding: false } as any)).toEqual({
-      general: false, coding: false, image: true, video: true, music: true,
+      general: false, coding: false, image: true, video: true, music: true, audio: true,
     });
-    expect(() => normalizeRouteMode('audio')).toThrow('Audio providers are not available yet');
+    expect(normalizeRouteMode('audio')).toBe('audio');
     expect(normalizeModeFlags({ general: true, writing: false } as any).general).toBe(true);
     const normalized = normalizeModeFlags({ writing: false } as any);
     expect(normalizeModeFlags(normalized)).toEqual(normalized);

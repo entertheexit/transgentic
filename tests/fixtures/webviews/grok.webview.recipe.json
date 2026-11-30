@@ -1164,5 +1164,8 @@
         }
       }
     }
-  }
+  },
+  "repository": "grok.webview",
+  "schemaVersion": 1,
+  "providerType": "webview"
 }

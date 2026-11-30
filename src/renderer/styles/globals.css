@@ -157,6 +157,9 @@ html, body, #root {
   max-height: calc((100vh - 32px) / var(--app-ui-scale, 1));
   overflow-y: auto;
 }
+.app-shell .fixed[class*="inset-0"] > .local-llm-panel {
+  overflow: hidden;
+}
 .browser-pane { --app-ui-scale: 1; }
 .browser-toolbar { container-type: inline-size; }
 @container (max-width: 640px) {

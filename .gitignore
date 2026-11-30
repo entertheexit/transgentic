@@ -72,3 +72,8 @@ request_logs.json
 .codex/config.toml
 .claude/settings.json
 extensions/*.zip
+
+# Independently versioned provider repositories
+/recipes/*.api/
+/recipes/*.cli/
+/recipes/*.webview/

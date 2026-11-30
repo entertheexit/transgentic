@@ -17,6 +17,20 @@ describe('Pre-submission new chat navigation', () => {
     expect(adapter.isLocked()).toBe(false);
   });
 
+  it('stops a stuck navigation and releases the view for the next request', async () => {
+    vi.useFakeTimers();
+    const adapter = new CustomRecipeAdapter(BUILTIN_RECIPES.chatgpt);
+    const stop = vi.fn();
+    adapter.setWebContents({
+      isDestroyed: () => false, getURL: () => '', stop, loadURL: () => new Promise(() => {}),
+    } as any);
+    const result = expect(adapter.navigateToNewChat({ forceReload: true })).rejects.toThrow('timed out before submission');
+    await vi.runAllTimersAsync();
+    await result;
+    expect(stop).toHaveBeenCalledOnce();
+    expect(adapter.isLocked()).toBe(false);
+  });
+
   it.each(['ERR_FAILED (-2)', 'ERR_CERT_AUTHORITY_INVALID (-202)'])('reports persistent %s and releases the DOM lock', async message => {
     vi.useFakeTimers();
     const adapter = new CustomRecipeAdapter(BUILTIN_RECIPES.chatgpt);

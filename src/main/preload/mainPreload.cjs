@@ -128,6 +128,9 @@ const api = {
   updateHealingConfig: (config) => ipcRenderer.invoke('healing:update-config', config),
 
   // Custom Recipe Management Engine
+  getLocalRecipePresets: () => ipcRenderer.invoke('recipes:local-presets'),
+  downloadOfficialRecipe: (repository) => ipcRenderer.invoke('recipes:download-official', repository),
+  getRecipeCatalog: (refresh = false) => ipcRenderer.invoke('recipes:catalog', refresh),
   getRecipes: () => ipcRenderer.invoke('recipes:get-all'),
   installRecipe: (recipe, cookies) => ipcRenderer.invoke('recipes:install', { recipe, cookies }),
   deleteRecipe: (recipeId) => ipcRenderer.invoke('recipes:delete', recipeId),

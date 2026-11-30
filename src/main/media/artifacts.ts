@@ -50,14 +50,14 @@ export async function validateMediaArtifact(file: string, mode: MediaMode): Prom
         if (box.type !== 'trak') continue;
         const mdia = boxes(box.data).find(b => b.type === 'mdia'); if (!mdia) continue;
         const children = boxes(mdia.data), handler = children.find(b => b.type === 'hdlr')?.data;
-        if (!handler || handler.length < 12 || handler.toString('ascii', 8, 12) !== (mode === 'music' ? 'soun' : 'vide')) continue;
+        if (!handler || handler.length < 12 || handler.toString('ascii', 8, 12) !== ((mode === 'music' || mode === 'audio') ? 'soun' : 'vide')) continue;
         const minf = children.find(b => b.type === 'minf');
         const stbl = minf && boxes(minf.data).find(b => b.type === 'stbl');
         const stsz = stbl && boxes(stbl.data).find(b => b.type === 'stsz')?.data;
         if (fragmented || (stsz && stsz.length >= 12 && stsz.readUInt32BE(8) > 0)) track = true;
       }
       if (payload && track) mimeType = 'video/mp4';
-    } else if (mode === 'music') {
+    } else if ((mode === 'music' || mode === 'audio')) {
       if (head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WAVE') {
         let offset = 12, format = false, samples = false;
         while (offset + 8 <= head.length) {
@@ -75,7 +75,7 @@ export async function validateMediaArtifact(file: string, mode: MediaMode): Prom
         for (let i = id3; i + 4 < head.length; i++) if (head[i] === 255 && (head[i + 1] & 0xe0) === 0xe0 && (head[i + 1] & 6) !== 0 && (head[i + 2] & 0xf0) !== 0xf0 && (head[i + 2] & 0x0c) !== 0x0c) { mimeType = 'audio/mpeg'; break; }
       }
     }
-    if (!mimeType) throw new Error(mode === 'music' ? 'The music artifact has no verified audio track.' : 'The generated asset is not a supported usable media container.');
+    if (!mimeType) throw new Error((mode === 'music' || mode === 'audio') ? 'The music artifact has no verified audio track.' : 'The generated asset is not a supported usable media container.');
     if (mode !== 'image') await verifyDecodedAsset(file, 'media');
     return { bytes: stat.size, mimeType };
   } finally { await handle.close(); }

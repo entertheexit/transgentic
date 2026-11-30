@@ -171,10 +171,10 @@ describe('Mode Selection & Routing Verification', () => {
       expect(toolNames).toContain('ask_grok');
       expect(toolNames).toContain('prompt_model');
       expect(toolNames).toContain('generate_music');
-      expect(toolNames).not.toContain('generate_audio');
+      expect(toolNames).toContain('generate_audio');
       const promptModel = tools.find((t: any) => t.name === 'prompt_model');
       expect(promptModel.inputSchema.properties.mode.enum).toContain('music');
-      expect(promptModel.inputSchema.properties.mode.enum).not.toContain('audio');
+      expect(promptModel.inputSchema.properties.mode.enum).toContain('audio');
 
       const genImage = tools.find((t: any) => t.name === 'generate_image');
       expect(genImage).toBeDefined();

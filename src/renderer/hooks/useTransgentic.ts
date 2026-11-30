@@ -169,6 +169,7 @@ export function useTransgentic() {
     coding: { mode: 'coding', primary: 'claude', fallbacks: ['chatgpt', 'gemini', 'grok'], outputFormat: 'json_code' },
     image: { mode: 'image', primary: 'grok', fallbacks: ['chatgpt', 'gemini'], outputFormat: 'file_download' },
     video: { mode: 'video', primary: 'grok', fallbacks: ['gemini'], outputFormat: 'file_download' },
+    audio: { mode: 'audio', primary: 'api_openai', fallbacks: [], outputFormat: 'file_download' },
     music: { mode: 'music', primary: 'gemini', fallbacks: [], outputFormat: 'file_download' },
   });
 
@@ -785,6 +786,7 @@ export function useTransgentic() {
       image: true,
       video: true,
       music: true,
+      audio: true,
     };
     const currentVal = currentModes[mode] ?? true;
     const nextVal = enabled !== undefined ? enabled : !currentVal;
@@ -859,6 +861,7 @@ export function useTransgentic() {
       image: true,
       video: true,
       music: true,
+      audio: true,
     };
     const currentVal = currentModes[mode] ?? true;
     const nextVal = enabled !== undefined ? enabled : !currentVal;
@@ -912,7 +915,7 @@ export function useTransgentic() {
   const toggleAgentGuard = useCallback(async (mode: RouteMode, enabled?: boolean) => {
     const currentMap = (typeof config.agentHaltGuard === 'object' && config.agentHaltGuard !== null)
       ? config.agentHaltGuard
-      : { general: true, coding: true, image: true, video: true, music: true };
+      : { general: true, coding: true, image: true, video: true, music: true, audio: true };
     const currentVal = currentMap[mode] ?? true;
     const nextVal = enabled !== undefined ? enabled : !currentVal;
 
@@ -931,7 +934,7 @@ export function useTransgentic() {
       agentHaltGuard: {
         ...((typeof prev.agentHaltGuard === 'object' && prev.agentHaltGuard !== null)
           ? prev.agentHaltGuard
-          : { general: true, coding: true, image: true, video: true, music: true }),
+          : { general: true, coding: true, image: true, video: true, music: true, audio: true }),
         [mode]: nextVal,
       },
     }));

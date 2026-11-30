@@ -35,7 +35,7 @@ describe('Log Termination Engine Unit Tests', () => {
     const legacy = migratePersistedLog({
       id: 'legacy-audio-log', timestamp: 1, mode: 'audio', targetProvider: 'gemini', status: 'success', maskedSecretsCount: 0, promptSnippet: 'music',
     });
-    expect(legacy).toMatchObject({ modeSchemaVersion: 2, mode: 'music' });
+    expect(legacy).toMatchObject({ modeSchemaVersion: 3, mode: 'music' });
     expect(migratePersistedLog(legacy)).toEqual(legacy);
   });
 

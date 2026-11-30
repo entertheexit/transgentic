@@ -1,7 +1,10 @@
+import type { LocalRecipePreset } from '../../shared/recipeCatalog.js';
+import { getProviderIconComponent } from '../utils/providerTheme.js';
+import { RecipeCatalog } from './RecipeCatalog.js';
 import { PopoverSelect } from './PopoverSelect.js';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LocalLLMConfig, type AttachmentKind } from '../../shared/types.js';
+import { DEFAULT_LOCAL_LLM_CONFIG, LocalLLMConfig, type AttachmentKind } from '../../shared/types.js';
 import {
   Cpu,
   Server,
@@ -35,22 +38,11 @@ interface LocalLLMModalProps {
   onTestConnection?: (config: LocalLLMConfig) => Promise<{ success: boolean; latencyMs: number; message?: string }>;
 }
 
-const PRESET_DEFAULTS: Record<'ollama' | 'lmstudio' | 'custom', { name: string; defaultUrl: string; desc: string }> = {
-  ollama: {
-    name: 'Ollama',
-    defaultUrl: 'http://127.0.0.1:11434',
-    desc: 'Local daemon running Ollama CLI models (GET /api/tags & OpenAI-compatible /v1/chat/completions)',
-  },
-  lmstudio: {
-    name: 'LM Studio',
-    defaultUrl: 'http://127.0.0.1:1234',
-    desc: 'LM Studio local inference server (OpenAI-compatible GET /v1/models & /v1/chat/completions)',
-  },
-  custom: {
-    name: 'Custom',
-    defaultUrl: 'http://127.0.0.1:8000',
-    desc: 'Any OpenAI-compatible local runtime supporting /v1/chat/completions',
-  },
+const customPreset = {
+  iconName: 'Server',
+  name: 'Custom',
+  defaultUrl: 'http://127.0.0.1:8000',
+  desc: 'Connect to an OpenAI-compatible local runtime.',
 };
 
 export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
@@ -61,9 +53,18 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
   onFetchModels,
   onTestConnection,
 }) => {
+  const [installedPresets, setInstalledPresets] = useState<LocalRecipePreset[]>([]);
+  const refreshPresets = async () => {
+    const presets = await window.transgenticApi?.getLocalRecipePresets?.();
+    if (presets) setInstalledPresets(presets);
+  };
+  useEffect(() => {
+    if (isOpen) void refreshPresets().catch(reason => setFetchError(String(reason)));
+  }, [isOpen]);
+
   const [enabled, setEnabled] = useState<boolean>(config?.enabled ?? false);
   const [preset, setPreset] = useState<'ollama' | 'lmstudio' | 'custom'>(config?.preset ?? 'ollama');
-  const [baseUrl, setBaseUrl] = useState<string>(config?.baseUrl || PRESET_DEFAULTS.ollama.defaultUrl);
+  const [baseUrl, setBaseUrl] = useState<string>(config?.baseUrl || '');
   const [selectedModel, setSelectedModel] = useState<string>(config?.selectedModel || '');
   const [temperature, setTemperature] = useState<number>(config?.temperature ?? 0.2);
   const [contextLength, setContextLength] = useState<number>(config?.contextLength ?? 8192);
@@ -83,12 +84,15 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
   const [testResult, setTestResult] = useState<{ success: boolean; latencyMs: number; message?: string } | null>(null);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
+  const presets = new Map<LocalLLMConfig['preset'], Omit<LocalRecipePreset, 'preset'>>([['custom', customPreset]]);
+  for (const item of installedPresets) presets.set(item.preset, item);
+  const activePreset = presets.get(preset);
   // Sync state when modal opens
   useEffect(() => {
     if (config && isOpen) {
       setEnabled(config.enabled ?? false);
       setPreset(config.preset ?? 'ollama');
-      setBaseUrl(config.baseUrl || PRESET_DEFAULTS[config.preset ?? 'ollama'].defaultUrl);
+      setBaseUrl(config.baseUrl || '');
       setSelectedModel(config.selectedModel || '');
       setTemperature(config.temperature ?? 0.2);
       setContextLength(config.contextLength ?? 8192);
@@ -102,16 +106,18 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
   }, [isOpen]);
 
   const handleSelectPreset = async (newPreset: 'ollama' | 'lmstudio' | 'custom') => {
+    const next = presets.get(newPreset);
+    if (!next) return;
     soundFx.playClick();
     setPreset(newPreset);
     setTestResult(null);
     setFetchError(null);
 
-    // If current baseUrl is empty or matches another preset's default, update to new default
-    const isDefaultOfOther = Object.values(PRESET_DEFAULTS).some((p) => p.defaultUrl === baseUrl);
+    // The initial Ollama endpoint can exist before its recipe has been installed.
+    const previousDefault = activePreset?.defaultUrl ?? (preset === DEFAULT_LOCAL_LLM_CONFIG.preset ? DEFAULT_LOCAL_LLM_CONFIG.baseUrl : undefined);
     let newUrl = baseUrl;
-    if (!baseUrl || isDefaultOfOther) {
-      newUrl = PRESET_DEFAULTS[newPreset].defaultUrl;
+    if (!baseUrl || baseUrl === previousDefault) {
+      newUrl = next.defaultUrl;
       setBaseUrl(newUrl);
     }
 
@@ -418,10 +424,10 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
             exit="exit"
             transition={modalContentTransition}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-lg bg-[#0d0f14] border border-blue-500/30 rounded-2xl shadow-[0_0_40px_rgba(59,130,246,0.15)] flex flex-col overflow-hidden max-h-[90vh]"
+            className="local-llm-panel relative w-full max-w-lg bg-[#0d0f14] border border-blue-500/30 rounded-2xl shadow-[0_0_40px_rgba(59,130,246,0.15)] flex flex-col overflow-hidden max-h-[90vh]"
           >
         {/* Modal Header */}
-        <div className="p-4 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-blue-950/30 via-slate-900 to-transparent">
+        <div className="shrink-0 p-4 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-blue-950/30 via-slate-900 to-transparent">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-blue-500/15 border border-blue-500/40 text-blue-400 shadow-[0_0_12px_rgba(59,130,246,0.25)]">
               <Cpu className="w-5 h-5" />
@@ -452,7 +458,11 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-4 overflow-y-auto space-y-4 flex-1">
+        <div className="min-h-0 overscroll-contain p-4 overflow-y-auto space-y-4 flex-1">
+          <RecipeCatalog localOnly onInstalled={refreshPresets} onOpenLocal={repository => {
+            const button = document.getElementById('local-preset-' + repository.split('-')[0]);
+            button?.focus();
+          }} />
           {/* Master Enable/Disable Toggle Card */}
           <div className="p-3 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between">
             <div>
@@ -625,12 +635,14 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
           <div className="space-y-1.5">
             <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center justify-between">
               <span>Runtime Preset:</span>
-              <span className="text-[9px] text-blue-400 font-semibold">{PRESET_DEFAULTS[preset].name}</span>
+              <span className="text-[9px] text-blue-400 font-semibold">{activePreset?.name || preset}</span>
             </label>
             <div className="grid grid-cols-3 gap-1.5 bg-black/50 p-1 rounded-xl border border-white/5">
-              {(['ollama', 'lmstudio', 'custom'] as const).map((key) => (
+              {Array.from(presets.keys()).map((key) => {
+                const Icon = getProviderIconComponent(presets.get(key)?.iconName, 'localllm');
+                return (
                 <button
-                  key={key}
+                  id={'local-preset-' + key} key={key}
                   onClick={() => handleSelectPreset(key)}
                   className={`py-1.5 px-2 rounded-lg text-[10.5px] font-mono font-semibold transition-all cursor-pointer flex flex-col items-center gap-0.5 ${
                     preset === key
@@ -638,12 +650,17 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
                       : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                   }`}
                 >
-                  <span>{PRESET_DEFAULTS[key].name}</span>
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="flex flex-wrap items-center justify-center gap-1">
+                    {presets.get(key)?.name}
+                    {key !== 'custom' && <span className="rounded border border-slate-500/30 bg-slate-500/10 px-1 text-[9px] text-slate-300">API</span>}
+                  </span>
                 </button>
-              ))}
+                );
+              })}
             </div>
             <p className="text-[9.5px] text-slate-500 px-1 font-mono">
-              {PRESET_DEFAULTS[preset].desc}
+              {activePreset?.desc || 'Download this runtime recipe to restore its preset.'}
             </p>
           </div>
 
@@ -651,7 +668,7 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
           <div className="space-y-1">
             <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center justify-between">
               <span>Endpoint Base URL:</span>
-              <span className="text-[9px] text-slate-500">Default: {PRESET_DEFAULTS[preset].defaultUrl}</span>
+              <span className="text-[9px] text-slate-500">{activePreset && 'Default: ' + activePreset.defaultUrl}</span>
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -668,7 +685,8 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
               <button
                 onClick={async () => {
                   soundFx.playClick();
-                  const defUrl = PRESET_DEFAULTS[preset].defaultUrl;
+                  if (!activePreset) return;
+                  const defUrl = activePreset.defaultUrl;
                   setBaseUrl(defUrl);
                   try {
                     await onUpdateConfig({
@@ -875,7 +893,7 @@ export const LocalLLMModal: React.FC<LocalLLMModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="p-3.5 border-t border-white/10 bg-black/60 flex items-center justify-between">
+        <div className="shrink-0 p-3.5 border-t border-white/10 bg-black/60 flex items-center justify-between">
           <div className="flex items-center gap-2">
             {saveStatus && (
               <span className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">

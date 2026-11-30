@@ -1,12 +1,21 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it, expect, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it, expect, vi } from 'vitest';
 import { CLI_IDS, type CliProviderId } from '../src/shared/cli.js';
 import { globalCliRuntime } from '../src/main/cli/cliRuntimeManager.js';
 vi.mock('electron', () => ({ app: undefined }));
 const selected = process.env.TRANSGENTIC_CLI_LIVE;
 describe.skipIf(!CLI_IDS.includes(selected as CliProviderId))('opt-in native CLI conversations', () => {
+  beforeAll(() => {
+    // The desktop normally registers the installed recipe during startup.
+    globalCliRuntime.setInstalledAdapters([selected as CliProviderId]);
+  });
+
+  afterAll(() => {
+    globalCliRuntime.setInstalledAdapters([]);
+  });
+
   it('executes a real answer and resumes only its explicit native session', async () => {
     const id = selected as CliProviderId;
     const key = `live_${Date.now()}`;

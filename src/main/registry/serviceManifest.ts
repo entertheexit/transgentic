@@ -1,8 +1,12 @@
+import { resetApiConnection } from './apiConnection.js';
+import { cloudRecipeBaseUrl } from '../../shared/recipeCatalog.js';
+import type { CloudRecipe } from '../../shared/recipeCatalog.js';
+import { sealApiKey, type StoredCredential } from '../security/providerCredentials.js';
 import { parseEffortModel } from '../../shared/modelEffort.js';
 import { isModelAllowedForMode } from '../../shared/types.js';
 import { isBuiltinProvider } from '../../shared/providers.js';
 import fs from "fs";
-import { builtInCliServices } from '../../shared/cli.js';
+import { CLI_IDS, type CliProviderId, builtInCliServices } from '../../shared/cli.js';
 import path from "path";
 import { fileURLToPath } from "url";
 import { app } from "electron";
@@ -11,8 +15,8 @@ import { MODE_SCHEMA_VERSION, ModeRouteConfig, ProviderId, ServiceManifestEntry,
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-function normalizeModelModes<T extends ServiceModelDef>(model: T): T {
-  const migrateMode = (mode: unknown): RouteMode => normalizeRouteMode(mode === 'audio' ? 'music' : String(mode));
+function normalizeModelModes<T extends ServiceModelDef>(model: T, legacyAudio = false): T {
+  const migrateMode = (mode: unknown): RouteMode => normalizeRouteMode(legacyAudio && mode === 'audio' ? 'music' : String(mode));
   const modes = Array.isArray(model.modes)
     ? Array.from(new Set(model.modes.map(migrateMode)))
     : model.modes;
@@ -155,7 +159,7 @@ export class ServiceManifestManager {
         partition: 'persist:transgentic_meta',
         defaultModelId: 'default',
         accentColor: 'blue',
-        iconName: 'Sparkles',
+        iconName: 'Infinity',
         models: [
           { id: 'default', displayName: 'Current', enabled: true, discoveredAvailable: true, userEnabled: true, modes: ['general', 'coding', 'image', 'video'] },
         ],
@@ -271,8 +275,8 @@ export class ServiceManifestManager {
                 const userService = srvData as any;
                 
                 // Merge models: ensure all preset models from ai_services.json are preserved
-                const baseModels = Array.isArray(baseService.models) ? baseService.models.map(normalizeModelModes) : [];
-                const userModels = Array.isArray(userService.models) ? userService.models.map(normalizeModelModes) : [];
+                const baseModels = Array.isArray(baseService.models) ? baseService.models.map(model => normalizeModelModes(model)) : [];
+                const userModels = Array.isArray(userService.models) ? userService.models.map((model: ServiceModelDef) => normalizeModelModes(model, (userParsed.modeSchemaVersion ?? 1) < 3)) : [];
                 
                 const mergedModelsMap = new Map<string, any>();
                 // Seed with authoritative baseline models from ai_services.json
@@ -301,7 +305,7 @@ export class ServiceManifestManager {
                 };
               } else if (srvId.startsWith('api_') || srvId.startsWith('webview_') || srvId.startsWith('custom_') || srvId.startsWith('recipe_')) {
                 const { temporaryChatByDefault: _retiredTemporaryPreference, ...srv } = srvData as any;
-                if (Array.isArray(srv.models)) srv.models = srv.models.map(normalizeModelModes);
+                if (Array.isArray(srv.models)) srv.models = srv.models.map((model: ServiceModelDef) => normalizeModelModes(model, (userParsed.modeSchemaVersion ?? 1) < 3));
                 if (srv.providerType === 'api' || srvId.startsWith('api_')) {
                   if (!Array.isArray(srv.attachmentKinds)) srv.attachmentKinds = [];
                   if (srv.iconName === 'Key' || srv.iconName === 'Server' || !srv.iconName) {
@@ -326,7 +330,19 @@ export class ServiceManifestManager {
       }
     }
     baseManifest.modeSchemaVersion = MODE_SCHEMA_VERSION;
+    let migrated = false;
+    for (const service of Object.values(baseManifest.services) as (ServiceManifestEntry & StoredCredential)[]) {
+      if (!service.apiKey) continue;
+      try {
+        service.encryptedApiKey = sealApiKey(service.apiKey);
+        delete service.apiKey;
+        migrated = true;
+      } catch {
+        // Preserve the existing credential until the operating system keychain is available.
+      }
+    }
     this.currentManifest = baseManifest;
+    if (migrated) this.saveManifest();
     this.notify();
     return this.currentManifest;
   }
@@ -348,6 +364,11 @@ export class ServiceManifestManager {
       const toSave: ServicesManifest = JSON.parse(JSON.stringify(this.currentManifest));
       toSave.modeSchemaVersion = MODE_SCHEMA_VERSION;
       for (const key of Object.keys(toSave.services)) {
+        const service = toSave.services[key] as ServiceManifestEntry & StoredCredential;
+        if (service.apiKey) service.encryptedApiKey = sealApiKey(service.apiKey);
+        delete service.apiKey;
+        delete service.recipeInstalled;
+        delete service.apiConnectionStatus;
         if (
           !this.DEFAULT_MANIFEST.services[key] &&
           !key.startsWith('api_') &&
@@ -362,11 +383,30 @@ export class ServiceManifestManager {
       if (toSave.services.localllm) {
         toSave.services.localllm.hidden = true;
       }
-      fs.writeFileSync(savePath, JSON.stringify(toSave, null, 2), "utf-8");
+      const staged = savePath + '.tmp';
+      fs.writeFileSync(staged, JSON.stringify(toSave, null, 2), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(staged, savePath);
       this.notify();
     } catch (err: any) {
       console.error("[ServiceManifestManager] Failed to persist ai_services.json:", err.message);
     }
+  }
+
+  public static setInstalledCloudRecipes(repositories: ReadonlySet<string>): void {
+    for (const service of Object.values(this.getManifest().services)) {
+      if (service.providerType === 'api' && service.recipeRepository) {
+        service.recipeInstalled = repositories.has(service.recipeRepository);
+      }
+    }
+    this.notify();
+  }
+
+  public static setRecipeAvailability(providers: readonly string[], installed: readonly string[]): void {
+    const services = this.getManifest().services;
+    for (const id of providers) {
+      if (services[id]) services[id].recipeInstalled = installed.includes(id);
+    }
+    this.notify();
   }
 
   public static setServiceEnabled(id: ProviderId, enabled: boolean): ServicesManifest {
@@ -380,6 +420,13 @@ export class ServiceManifestManager {
 
   public static updateServiceEntry(id: ProviderId, updates: Partial<ServiceManifestEntry>): ServicesManifest {
     if (!this.isLoaded) this.loadManifest();
+    const existing = this.currentManifest.services[id];
+    if (existing?.providerType === 'api' && updates.baseUrl !== undefined && updates.baseUrl !== existing.baseUrl) {
+      throw new Error('Use API provider settings to change the endpoint');
+    }
+    for (const field of ['encryptedApiKey', 'apiKey', 'hasApiKey', 'apiConnectionStatus']) {
+      if (Object.hasOwn(updates, field)) throw new Error('Use API provider settings to change credentials');
+    }
     if (this.currentManifest.services[id]) {
       this.currentManifest.services[id] = {
         ...this.currentManifest.services[id],
@@ -511,25 +558,54 @@ export class ServiceManifestManager {
    * Adds a custom API provider.
    */
   public static addCustomApiProvider(data: { name: string; baseUrl: string; apiKey?: string; defaultModelId?: string; attachmentKinds?: import('../../shared/attachments.js').AttachmentKind[] }): ServicesManifest {
-    if (!this.isLoaded) this.loadManifest();
     const id = `api_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+    return this.registerApiProvider(id, data);
+  }
+
+  public static activateCloudRecipe(recipe: CloudRecipe): void {
+    const existing = this.getManifest().services[recipe.id];
+    if (existing) {
+      if (existing.recipeRepository !== recipe.repository) throw new Error('Provider ID is already in use');
+      const wasMissing = existing.recipeInstalled === false;
+      existing.recipeInstalled = true;
+      if (existing.iconName === (recipe.iconName || "Braces") && existing.installedRecipeVersion === recipe.version && existing.recipeDefaultBaseUrl === recipe.baseUrl) {
+        if (wasMissing) this.notify();
+        return;
+      }
+      existing.iconName = recipe.iconName || "Braces";
+      existing.recipeDefaultBaseUrl = recipe.baseUrl;
+      existing.installedRecipeVersion = recipe.version;
+      existing.musicGeneration = recipe.musicGeneration;
+      existing.videoGeneration = recipe.videoGeneration;
+      existing.imageGeneration = recipe.imageGeneration;
+      existing.speech = recipe.speech;
+      existing.recipeSetupInstructions = recipe.setupInstructions;
+      this.saveManifest();
+      return;
+    }
+    this.registerApiProvider(recipe.id, { name: recipe.title, baseUrl: recipe.baseUrl, defaultModelId: recipe.defaultModelId }, recipe);
+  }
+
+  private static registerApiProvider(id: string, data: Parameters<typeof ServiceManifestManager.addCustomApiProvider>[0], recipe?: CloudRecipe): ServicesManifest {
+    if (!this.isLoaded) this.loadManifest();
     const modelId = data.defaultModelId?.trim() || "default";
-    const entry: ServiceManifestEntry = {
+    const entry: ServiceManifestEntry & StoredCredential = {
       id,
       name: data.name.trim() || "Custom API",
-      company: "Custom API",
+      company: recipe?.title || "Custom API",
+      ...(recipe && { recipeRepository: recipe.repository, recipeDefaultBaseUrl: recipe.baseUrl, musicGeneration: recipe.musicGeneration, videoGeneration: recipe.videoGeneration, imageGeneration: recipe.imageGeneration, speech: recipe.speech, recipeSetupInstructions: recipe.setupInstructions, installedRecipeVersion: recipe.version }),
       enabled: true,
       hidden: false,
       experimental: false,
       providerType: "api",
       attachmentKinds: Array.from(new Set((data.attachmentKinds || []).filter(kind => ['image', 'document', 'video'].includes(kind)))),
-      apiKey: data.apiKey?.trim() || "",
+      encryptedApiKey: sealApiKey(data.apiKey || ""),
       baseUrl: data.baseUrl.trim(),
       url: data.baseUrl.trim(),
       partition: `persist:transgentic_${id}`,
       defaultModelId: modelId,
       accentColor: "cyan",
-      iconName: "Braces",
+      iconName: recipe?.iconName || "Braces",
       theme: {
         iconName: "Braces",
         accentColor: "cyan",
@@ -564,12 +640,22 @@ export class ServiceManifestManager {
     if (!this.isLoaded) this.loadManifest();
     const existing = this.currentManifest.services[id];
     if (existing) {
-      if (data.name !== undefined) existing.name = data.name.trim();
-      if (data.baseUrl !== undefined) {
-        existing.baseUrl = data.baseUrl.trim();
-        existing.url = data.baseUrl.trim();
+      const baseUrl = data.baseUrl === undefined ? undefined
+        : existing.recipeRepository ? cloudRecipeBaseUrl(data.baseUrl) : data.baseUrl.trim();
+      const credential = existing as ServiceManifestEntry & StoredCredential;
+      if (data.apiKey !== undefined) {
+        credential.encryptedApiKey = sealApiKey(data.apiKey);
+        delete credential.apiKey;
+      } else if (baseUrl && existing.baseUrl && new URL(baseUrl).origin !== new URL(existing.baseUrl).origin) {
+        delete credential.encryptedApiKey;
+        delete credential.apiKey;
       }
-      if (data.apiKey !== undefined) existing.apiKey = data.apiKey.trim();
+      if (data.apiKey !== undefined || (baseUrl !== undefined && baseUrl !== existing.baseUrl)) resetApiConnection(id);
+      if (data.name !== undefined) existing.name = data.name.trim();
+      if (baseUrl !== undefined) {
+        existing.baseUrl = baseUrl;
+        existing.url = baseUrl;
+      }
       if (data.attachmentKinds !== undefined) {
         existing.attachmentKinds = Array.from(new Set(data.attachmentKinds.filter(kind => ['image', 'document', 'video'].includes(kind))));
         for (const model of existing.models) model.attachmentKinds = [...existing.attachmentKinds];
@@ -611,6 +697,7 @@ export class ServiceManifestManager {
    * Deletes a provider from manifest.
    */
   public static deleteProvider(id: ProviderId): ServicesManifest {
+    resetApiConnection(id);
     if (!this.isLoaded) this.loadManifest();
     if (this.currentManifest.services[id]) {
       delete this.currentManifest.services[id];
@@ -650,13 +737,13 @@ export class ServiceManifestManager {
       if (id === 'localllm') return true;
       return false;
     }
-    return service.enabled !== false;
+    return service.recipeInstalled !== false && service.enabled !== false;
   }
 
   public static isServiceHidden(id: ProviderId): boolean {
     const service = this.currentManifest.services[id];
     if (!service) return true;
-    return service.hidden === true;
+    return service.recipeInstalled === false || service.hidden === true;
   }
 
   public static getServiceName(id: ProviderId): string {

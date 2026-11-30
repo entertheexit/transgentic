@@ -154,7 +154,7 @@ export const QuickPromptBar: React.FC<QuickPromptBarProps> = ({
 
   const handleAttach = async (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!onSelectFiles || isProcessing || isServiceDeselected || activeMode === 'music') return;
+    if (!onSelectFiles || isProcessing || isServiceDeselected || (activeMode === 'music' || activeMode === 'audio')) return;
     soundFx.playClick();
     try {
       const selected = await onSelectFiles(activeMode);
@@ -241,8 +241,8 @@ export const QuickPromptBar: React.FC<QuickPromptBarProps> = ({
           <button
             type="button"
             onClick={handleAttach}
-            disabled={!onSelectFiles || isProcessing || isServiceDeselected || activeMode === 'music'}
-            title={activeMode === 'music' ? 'Music mode does not accept attachments' : `${attachments.length ? `${attachments.length} attached. ` : ''}Attach images or documents; Video mode also accepts video files`}
+            disabled={!onSelectFiles || isProcessing || isServiceDeselected || (activeMode === 'music' || activeMode === 'audio')}
+            title={(activeMode === 'music' || activeMode === 'audio') ? 'This mode accepts text only' : `${attachments.length ? `${attachments.length} attached. ` : ''}Attach images or documents; Video mode also accepts video files`}
             aria-label={attachments.length ? `Attach files, ${attachments.length} currently attached` : 'Attach files'}
             className="relative flex h-6 w-6 items-center justify-center rounded-lg border border-slate-500/40 bg-slate-500/20 text-slate-300 transition-all hover:border-slate-400 hover:bg-slate-500/30 disabled:pointer-events-none disabled:opacity-40"
           >

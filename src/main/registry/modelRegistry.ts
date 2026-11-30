@@ -2,12 +2,12 @@ import { BUILTIN_PROVIDER_IDS } from '../../shared/providers.js';
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
-import { ModelEntry, ProviderConfig, ProviderId, RegistryStore, normalizeRouteMode } from '../../shared/types.js';
+import { ModelEntry, ProviderConfig, ProviderId, RegistryStore, MODE_SCHEMA_VERSION, normalizeRouteMode } from '../../shared/types.js';
 import { globalRateLimiter } from '../mcp/rateLimiter.js';
 import { ServiceManifestManager } from './serviceManifest.js';
 
-export function normalizeModelEntryModes<T extends ModelEntry>(model: T): T {
-  const migrateMode = (mode: unknown) => normalizeRouteMode(mode === 'audio' ? 'music' : String(mode));
+export function normalizeModelEntryModes<T extends ModelEntry>(model: T, legacyAudio = false): T {
+  const migrateMode = (mode: unknown) => normalizeRouteMode(legacyAudio && mode === 'audio' ? 'music' : String(mode));
   return {
     ...model,
     ...(model.mode ? { mode: migrateMode(model.mode) } : {}),
@@ -91,11 +91,14 @@ export class ModelRegistryManager {
 
   public static loadPersistedRegistry(): void {
     let parsed: any = null;
+    let legacyAudio = false;
     try {
       const filePath = this.getStoragePath();
       if (fs.existsSync(filePath)) {
         const raw = fs.readFileSync(filePath, 'utf-8');
-        parsed = JSON.parse(raw);
+        const stored = JSON.parse(raw);
+        legacyAudio = stored.modeSchemaVersion === undefined;
+        parsed = legacyAudio ? stored : stored.providers;
 
         // Merge with defaults to ensure all providers and rate limit fields exist
         this.currentRegistry = {
@@ -113,7 +116,7 @@ export class ModelRegistryManager {
     }
 
     for (const config of Object.values(this.currentRegistry)) {
-      if (config?.models) config.models = config.models.map(normalizeModelEntryModes);
+      if (config?.models) config.models = config.models.map(model => normalizeModelEntryModes(model, legacyAudio));
     }
 
     // A saved web catalog is historical until this account's picker is observed again.
@@ -181,14 +184,14 @@ export class ModelRegistryManager {
   public static savePersistedRegistry(): void {
     try {
       for (const config of Object.values(this.currentRegistry)) {
-        if (config?.models) config.models = config.models.map(normalizeModelEntryModes);
+        if (config?.models) config.models = config.models.map(model => normalizeModelEntryModes(model));
       }
       const filePath = this.getStoragePath();
       const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
-      fs.writeFileSync(filePath, JSON.stringify(this.currentRegistry, null, 2), 'utf-8');
+      fs.writeFileSync(filePath, JSON.stringify({ modeSchemaVersion: MODE_SCHEMA_VERSION, providers: this.currentRegistry }, null, 2), 'utf-8');
       this.notifyListeners();
     } catch {}
   }

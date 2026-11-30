@@ -415,6 +415,25 @@ describe('Recipe-driven custom model controls', () => {
     expect(wrongClick).not.toHaveBeenCalled();
   });
 
+  it('verifies an icon-only composer against the exact active card after reopening the picker', async () => {
+    state.recipe.modelSelection = { trigger: '.picker', item: '.choice', name: '.label', activeItem: '.active', close: '.close' };
+    let open = false;
+    let active = false;
+    const trigger = { click: () => { open = !open; }, querySelector: () => null };
+    const item = {
+      querySelector: () => ({ textContent: 'Provider logo' }),
+      querySelectorAll: () => [{ textContent: 'Model A' }],
+      matches: (selector: string) => selector === '.active' && active,
+      click: () => { active = true; open = false; },
+    };
+    const view = webview({
+      querySelector: (selector: string) => selector === '.picker' ? trigger : { click: () => { open = false; } },
+      querySelectorAll: () => open ? [item] : [],
+    });
+    expect(await ModelScraperEngine.switchModel('custom_example' as any, 'model-a', view)).toBe(true);
+    expect(open).toBe(false);
+  });
+
   it('rejects a requested model when an older installed recipe has no switching controls', async () => {
     await expect(ModelScraperEngine.selectRequestedModel('custom_example' as any, 'model-a', webview()))
       .rejects.toThrow('[MODEL_SELECTION_FAILED]');

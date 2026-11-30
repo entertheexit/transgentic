@@ -54,6 +54,18 @@ describe('CLI process completion and cancellation', () => {
     try { expect(await executeAdapter('cli_codex', proc, { prompt: 'x', policy })).toMatchObject({ text: 'answer', sessionId: 'owned' }); await proc.waitForExit(); }
     finally { proc.stop(); }
   });
+  it('reports an account-rejected Codex model without exposing native diagnostics', async () => {
+    const failure = { type: 'turn.failed', error: { message: '{"error":{"subreason":"model_not_in_accessible_catalog","message":"private diagnostic"}}' } };
+    const proc = launch(`process.stdin.resume(); console.log(${JSON.stringify(JSON.stringify(failure))});`);
+    try {
+      await expect(executeAdapter('cli_codex', proc, { prompt: 'x', policy })).rejects.toThrow(
+        '[MODEL_SELECTION_FAILED] The selected model is unavailable to the signed-in CLI account.',
+      );
+    } finally {
+      proc.stop();
+      await proc.closed;
+    }
+  });
   it('rejects a failed exit even after a terminal result', async () => {
     const proc = launch(`process.stdin.resume();console.log(JSON.stringify({type:'turn.completed'}));process.exitCode=2;`);
     try { await executeAdapter('cli_codex', proc, { prompt: 'x', policy }); await expect(proc.waitForExit()).rejects.toThrow('unsuccessfully'); }

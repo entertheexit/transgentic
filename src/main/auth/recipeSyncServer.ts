@@ -1,3 +1,4 @@
+import { publicManifest } from '../security/providerCredentials.js';
 import { Request, Response, Router } from 'express';
 import { BrowserWindow } from 'electron';
 import { globalRecipeManager } from '../registry/recipeManager.js';
@@ -77,7 +78,7 @@ export function createRecipeRouter(): Router {
               win.webContents.send('recipe:installed', result);
               win.webContents.send('account-registry-updated', AccountRegistryManager.getAll());
               win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
-              win.webContents.send('services-manifest-updated', ServiceManifestManager.getManifest());
+              win.webContents.send('services-manifest-updated', publicManifest(ServiceManifestManager.getManifest()));
               win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
               win.webContents.send('route-matrix-updated', DynamicRouter.getRouteMatrix());
               win.webContents.send('mode-routes-updated', DynamicRouter.getAllRouteConfigs());
@@ -176,7 +177,7 @@ export function createRecipeRouter(): Router {
             if (!win.isDestroyed()) {
               win.webContents.send('recipe:deleted', { id });
               win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
-              win.webContents.send('services-manifest-updated', ServiceManifestManager.getManifest());
+              win.webContents.send('services-manifest-updated', publicManifest(ServiceManifestManager.getManifest()));
               win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
               win.webContents.send('route-matrix-updated', DynamicRouter.getRouteMatrix());
               win.webContents.send('mode-routes-updated', DynamicRouter.getAllRouteConfigs());

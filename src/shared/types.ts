@@ -45,15 +45,12 @@ export interface TemporaryChatSessionInfo {
   lastActiveAt: number;
 }
 
-export const MODE_SCHEMA_VERSION = 2 as const;
-export const TASK_MODES = ['general', 'coding', 'image', 'video', 'music'] as const;
+export const MODE_SCHEMA_VERSION = 3 as const;
+export const TASK_MODES = ['general', 'coding', 'image', 'video', 'music', 'audio'] as const;
 export type RouteMode = typeof TASK_MODES[number];
 export type TaskMode = RouteMode | 'writing' | 'audio';
 export type AcceptedTaskMode = TaskMode;
 export type TaskIntent = 'writing' | 'audio';
-
-export const AUDIO_MODE_UNAVAILABLE_MESSAGE =
-  'Audio providers are not available yet. Audio is reserved for narration, speech, voiceover, TTS, podcasts, and sound effects. Use Music mode for songs, tracks, soundtracks, beats, melodies, jingles, and BGM.';
 
 export function normalizeTaskMode(mode?: AcceptedTaskMode | string | null): TaskMode {
   if (mode === 'writing') return 'writing';
@@ -64,15 +61,13 @@ export function normalizeTaskMode(mode?: AcceptedTaskMode | string | null): Task
 /** Writing is a backend task mode that deliberately shares General's route and policy settings. */
 export function normalizeRouteMode(mode?: AcceptedTaskMode | string | null): RouteMode {
   const taskMode = normalizeTaskMode(mode);
-  if (taskMode === 'audio') {
-    throw new Error(AUDIO_MODE_UNAVAILABLE_MESSAGE);
-  }
   return taskMode === 'writing' ? 'general' : taskMode;
 }
 
 export function normalizeModeFlags(
   input?: Partial<Record<AcceptedTaskMode, boolean>> | null,
   fallback = true,
+  legacyAudio = false,
 ): Record<RouteMode, boolean> {
   const source = input || {};
   const hasGeneral = Object.prototype.hasOwnProperty.call(source, 'general');
@@ -81,7 +76,8 @@ export function normalizeModeFlags(
     coding: source.coding ?? fallback,
     image: source.image ?? fallback,
     video: source.video ?? fallback,
-    music: source.music ?? source.audio ?? fallback,
+    music: source.music ?? (legacyAudio ? source.audio : undefined) ?? fallback,
+    audio: legacyAudio ? fallback : source.audio ?? fallback,
   };
 }
 
@@ -193,6 +189,7 @@ export interface RouteMatrix {
     image: ModePipelineConfig;
     video: ModePipelineConfig;
     music: ModePipelineConfig;
+    audio: ModePipelineConfig;
   };
   co: {
     general: ModePipelineConfig;
@@ -200,6 +197,7 @@ export interface RouteMatrix {
     image: ModePipelineConfig;
     video: ModePipelineConfig;
     music: ModePipelineConfig;
+    audio: ModePipelineConfig;
   };
 }
 
@@ -265,6 +263,7 @@ export interface RecallModesConfig {
   image: boolean;
   video: boolean;
   music: boolean;
+  audio: boolean;
 }
 
 export const DEFAULT_RECALL_MODES: RecallModesConfig = {
@@ -273,6 +272,7 @@ export const DEFAULT_RECALL_MODES: RecallModesConfig = {
   image: true,
   video: true,
   music: true,
+  audio: true,
 };
 
 export interface RecallConfig {
@@ -302,6 +302,7 @@ export interface AgentHaltGuardConfig {
   image: boolean;
   video: boolean;
   music: boolean;
+  audio: boolean;
 }
 
 export const DEFAULT_AGENT_HALT_GUARD: AgentHaltGuardConfig = {
@@ -310,6 +311,7 @@ export const DEFAULT_AGENT_HALT_GUARD: AgentHaltGuardConfig = {
   image: true,
   video: true,
   music: true,
+  audio: true,
 };
 
 export type TemporaryChatModeConfig = Record<RouteMode, boolean>;
@@ -319,6 +321,7 @@ export const DEFAULT_TEMPORARY_CHAT: TemporaryChatModeConfig = {
   image: false,
   video: false,
   music: false,
+  audio: false,
 };
 
 export function normalizeTemporaryChatConfig(input?: Partial<TemporaryChatModeConfig> | null): TemporaryChatModeConfig {
@@ -327,6 +330,7 @@ export function normalizeTemporaryChatConfig(input?: Partial<TemporaryChatModeCo
     coding: typeof input?.coding === 'boolean' ? input.coding : DEFAULT_TEMPORARY_CHAT.coding,
     image: typeof input?.image === 'boolean' ? input.image : DEFAULT_TEMPORARY_CHAT.image,
     video: typeof input?.video === 'boolean' ? input.video : DEFAULT_TEMPORARY_CHAT.video,
+    audio: input?.audio ?? DEFAULT_TEMPORARY_CHAT.audio,
     music: typeof input?.music === 'boolean' ? input.music : DEFAULT_TEMPORARY_CHAT.music,
   };
 }
@@ -456,6 +460,17 @@ export interface ServiceManifestEntry {
   experimental?: boolean;
   providerType?: 'api' | 'webview' | 'cli';
   apiKey?: string;
+  hasApiKey?: boolean;
+  apiConnectionStatus?: 'Needs setup' | 'Configured' | 'Connected' | 'Authentication failed' | 'Connection failed';
+  musicGeneration?: import('./recipeCatalog.js').MusicRecipe;
+  videoGeneration?: import('./recipeCatalog.js').VideoRecipe;
+  imageGeneration?: import('./recipeCatalog.js').ImageRecipe;
+  speech?: import('./recipeCatalog.js').SpeechRecipe;
+  recipeRepository?: string;
+  recipeInstalled?: boolean;
+  recipeSetupInstructions?: string;
+  recipeDefaultBaseUrl?: string;
+  installedRecipeVersion?: string;
   baseUrl?: string;
   supportsModelRouting?: boolean;
   attachmentKinds?: AttachmentKind[];
@@ -603,6 +618,9 @@ export interface IpcApi {
   updateHealingConfig?: (config: Partial<HealingConfig>) => Promise<HealingConfig>;
 
   // Recipe Management
+  getLocalRecipePresets?: () => Promise<import("./recipeCatalog.js").LocalRecipePreset[]>;
+  downloadOfficialRecipe?: (repository: string) => Promise<void>;
+  getRecipeCatalog?: (refresh?: boolean) => Promise<import("./recipeCatalog.js").RecipeCatalogSnapshot>;
   getRecipes?: () => Promise<CustomRecipe[]>;
   installRecipe?: (recipe: CustomRecipe, cookies?: any[]) => Promise<{ success: boolean; recipe: CustomRecipe }>;
   deleteRecipe?: (recipeId: string) => Promise<{ success: boolean }>;

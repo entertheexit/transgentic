@@ -37,8 +37,14 @@
     "openInput": "pointerdown",
     "idAttribute": "data-testid",
     "knownChoices": {
-      "composer-mode-option-think_fast": { "id": "instant", "displayName": "Instant" },
-      "composer-mode-option-think_hard": { "id": "thinking", "displayName": "Thinking" }
+      "composer-mode-option-think_fast": {
+        "id": "instant",
+        "displayName": "Instant"
+      },
+      "composer-mode-option-think_hard": {
+        "id": "thinking",
+        "displayName": "Thinking"
+      }
     }
   },
   "response": {
@@ -164,5 +170,8 @@
         "coding"
       ]
     }
-  ]
+  ],
+  "repository": "meta.webview",
+  "schemaVersion": 1,
+  "providerType": "webview"
 }

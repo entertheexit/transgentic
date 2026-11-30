@@ -6,12 +6,10 @@
  * cookies from Google Chrome to Transgentic's local session partitions.
  */
 
-importScripts('gemini-session.js');
+importScripts('gemini-session.js', 'gateway.js');
 
 const ext = typeof chrome !== 'undefined' && chrome.runtime ? chrome : (typeof browser !== 'undefined' ? browser : null);
 
-const HEALTHCHECK_URL = 'http://127.0.0.1:58420/api/health';
-const SYNC_SESSION_URL = 'http://127.0.0.1:58420/api/auth/sync-session';
 const ALARM_NAME = 'transgentic_silent_refresh';
 const DEFAULT_INTERVAL_MINUTES = 15;
 
@@ -271,11 +269,12 @@ async function extractServiceCookies(service) {
  * 4. Dispatches non-destructive session payloads.
  */
 async function runSilentSync() {
+  const origin = syncGateway.origin(await syncGateway.read(ext.storage.local));
   // 1. Healthcheck Pre-Flight Guard: Silently ping Transgentic
   try {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 2000);
-    const healthRes = await fetch(HEALTHCHECK_URL, {
+    const healthRes = await fetch(origin + '/api/health', {
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
@@ -285,7 +284,7 @@ async function runSilentSync() {
     }
 
     const healthData = await healthRes.json().catch(() => null);
-    if (!healthData || (healthData.status !== 'online' && healthData.status !== 'ok')) {
+    if (healthData?.name !== 'transgentic-mcp-server' || (healthData.status !== 'online' && healthData.status !== 'ok')) {
       return; // Silent abort
     }
   } catch {
@@ -368,7 +367,7 @@ async function runSilentSync() {
         userAgent: navigator.userAgent,
       };
 
-      const syncRes = await fetch(SYNC_SESSION_URL, {
+      const syncRes = await fetch(origin + '/api/auth/sync-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -445,7 +444,8 @@ if (ext && ext.runtime && ext.runtime.onMessage) {
           url: targetUrl,
         }).then(async (cookies) => {
           try {
-            const res = await fetch('http://127.0.0.1:58420/api/recipes/install-and-sync', {
+            const origin = syncGateway.origin(await syncGateway.read(ext.storage.local));
+            const res = await fetch(origin + '/api/recipes/install-and-sync', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({

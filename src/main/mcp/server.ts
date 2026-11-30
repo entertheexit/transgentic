@@ -1,3 +1,9 @@
+import { observeApiRequest } from '../registry/apiConnection.js';
+import { generateGoogleMusic, resolveMusic, musicCapability } from '../media/googleMusic.js';
+import { resolveVideo, submitXaiVideo, pollXaiVideo, videoCapability } from '../media/xaiVideo.js';
+import { providerApiKey } from '../security/providerCredentials.js';
+import { generateApiImage, imageCapability, resolveImage } from '../media/apiImages.js';
+import { resolveSpeech, speechCapability, synthesizeSpeech } from '../media/speech.js';
 import { effortModelId, isLegacyCurrentEffort, parseEffortModel } from '../../shared/modelEffort.js';
 import { BUILTIN_PROVIDER_IDS } from '../../shared/providers.js';
 import { isModelAllowedForMode, resolveChatMode, validateChatMode, normalizeRouteMode, temporaryChatModeRestriction, type ChatModeSelection } from '../../shared/types.js';
@@ -73,7 +79,6 @@ import {
   AcceptedTaskMode,
   TaskIntent,
   TransgenticConfig,
-  AUDIO_MODE_UNAVAILABLE_MESSAGE,
   normalizeTaskMode,
   isAgentHaltGuardEnabled,
   isRecallEnabledForMode,
@@ -152,7 +157,7 @@ export class TransgenticMcpServer {
 
   public getMediaCapabilities(mode?: MediaMode, model?: string) {
     const statuses = globalSessionManager.getAllStatuses();
-    return globalSessionManager.getAdapters().flatMap(adapter => {
+    const webviews = globalSessionManager.getAdapters().flatMap(adapter => {
       if (!(adapter instanceof CustomRecipeAdapter)) return [];
       return (mode ? [mode] : ['image', 'video', 'music'] as MediaMode[]).flatMap(m => {
         const declared = adapter.recipe.response.modes[m]?.generation?.models;
@@ -175,9 +180,25 @@ export class TransgenticMcpServer {
         });
       });
     });
+    const speech = mode && mode !== 'audio' ? [] : Object.values(ServiceManifestManager.getManifest().services)
+      .flatMap(service => (service.speech?.models || []).filter(id => !model || id === model).flatMap(id => speechCapability(service, id) || []));
+    const images = mode && mode !== 'image' ? [] : Object.values(ServiceManifestManager.getManifest().services)
+      .flatMap(service => (service.imageGeneration?.models || []).filter(id => !model || id === model).flatMap(id => imageCapability(service, id) || []));
+    const videos = mode && mode !== 'video' ? [] : Object.values(ServiceManifestManager.getManifest().services)
+      .flatMap(service => (service.videoGeneration?.models || []).filter(id => !model || id === model).flatMap(id => videoCapability(service, id) || []));
+    const music = mode && mode !== 'music' ? [] : Object.values(ServiceManifestManager.getManifest().services)
+      .flatMap(service => (service.musicGeneration?.models || []).filter(id => !model || id === model).flatMap(id => musicCapability(service, id) || []));
+    return [...webviews, ...speech, ...images, ...videos, ...music];
   }
 
   public async getDesktopMediaConfiguration(mode: MediaMode) {
+    if (mode === 'audio') {
+      const rule = DynamicRouter.getRule(mode);
+      return [rule.defaultService, ...(rule.fallbackChain || [])].flatMap(id => {
+        const service = ServiceManifestManager.getManifest().services[id];
+        return service ? speechCapability(service, rule.providerModels?.[id]?.defaultModelId) || [] : [];
+      });
+    }
     if (!['image', 'video', 'music'].includes(mode)) return [];
     const rule = DynamicRouter.getRule(mode);
     const ids = [rule.defaultService ?? rule.primary, ...(rule.fallbackChain || rule.fallbacks || [])].filter(Boolean);
@@ -198,6 +219,10 @@ export class TransgenticMcpServer {
       await globalSessionManager.refreshModels(id).catch(() => {});
     }));
     return providers.flatMap(id => {
+      const service = ServiceManifestManager.getManifest().services[id];
+      if (mode === 'music' && service?.musicGeneration) return musicCapability(service, rule.providerModels?.[id]?.defaultModelId) || [];
+      if (mode === 'video' && service?.videoGeneration) return videoCapability(service, rule.providerModels?.[id]?.defaultModelId) || [];
+      if (mode === 'image' && service?.imageGeneration) return imageCapability(service, rule.providerModels?.[id]?.defaultModelId) || [];
       const adapter = globalSessionManager.getAdapter(id);
       if (!(adapter instanceof CustomRecipeAdapter)) return [];
       const model = DynamicRouter.resolveTargetModel(id, mode, undefined, 'main', adapter.recipe.response.modes[mode]?.generation?.models) || undefined;
@@ -527,7 +552,7 @@ export class TransgenticMcpServer {
 
     const rawMode = (req.query.mode as string | undefined) || defaultMode;
     let effectiveMode: AcceptedTaskMode | undefined = undefined;
-    if (rawMode && ['general', 'coding', 'writing', 'image', 'video', 'music'].includes(rawMode)) {
+    if (rawMode && ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'].includes(rawMode)) {
       effectiveMode = rawMode as AcceptedTaskMode;
     }
 
@@ -829,7 +854,7 @@ export class TransgenticMcpServer {
 
     const queryMode = (req.query.mode as string | undefined) || defaultMode || sseClient?.targetMode;
     let resolvedMode: AcceptedTaskMode | undefined = undefined;
-    if (queryMode && ['general', 'coding', 'writing', 'image', 'video', 'music'].includes(queryMode)) {
+    if (queryMode && ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'].includes(queryMode)) {
       resolvedMode = queryMode as AcceptedTaskMode;
     }
 
@@ -951,7 +976,17 @@ export class TransgenticMcpServer {
   }
 
   private readonly mediaJobOptions: MediaJobOptions = {
-    store: () => this.mediaJobs ||= new MediaJobStore(path.join(electronApp.getPath('userData'), 'media_jobs.json'), () => globalAssetManager.getLibraryDirectory()),
+    store: () => this.mediaJobs ||= new MediaJobStore(path.join(electronApp.getPath('userData'), 'media_jobs.json'), () => globalAssetManager.getLibraryDirectory(),
+      async (job, signal) => {
+        const service = ServiceManifestManager.getManifest().services[job.provider || ''];
+        const remote = job.remoteVideo;
+        if (!remote || !service?.videoGeneration || service.baseUrl !== remote.baseUrl ||
+            !videoCapability(service, job.model)?.available) throw new Error('The configured video provider has changed or is unavailable.');
+        const bytes = await observeApiRequest(service, () => pollXaiVideo(remote.baseUrl, providerApiKey(service)!, remote.requestId, signal), signal);
+        signal.throwIfAborted();
+        const saved = await globalAssetManager.saveMediaAsset(bytes, 'video', 'video', undefined, 'video');
+        return saved.filePath;
+      }),
     capabilities: () => this.getMediaCapabilities(),
     validate: (request, files) => {
       const providers = request.provider ? [request.provider] : DynamicRouter.getCandidateChain(request.mode, undefined, false);
@@ -959,6 +994,32 @@ export class TransgenticMcpServer {
       for (const id of providers) {
         const adapter = globalSessionManager.getAdapter(id);
         try {
+          const apiService = ServiceManifestManager.getManifest().services[id];
+          if (request.mode === 'music' && apiService?.musicGeneration) {
+            if (files?.length) throw new Error('This music recipe accepts text only.');
+            resolveMusic(apiService, request.model, request);
+            supported = true;
+            continue;
+          }
+          if (request.mode === 'video' && apiService?.videoGeneration) {
+            if (files?.length) throw new Error('This video recipe accepts text only.');
+            resolveVideo(apiService, request.model, request);
+            supported = true;
+            continue;
+          }
+          if (request.mode === 'image' && apiService?.imageGeneration) {
+            if (files?.length) throw new Error('This image recipe accepts text only.');
+            resolveImage(apiService, request.model, request);
+            supported = true;
+            continue;
+          }
+          if (request.mode === 'audio') {
+            const service = ServiceManifestManager.getManifest().services[id];
+            if (!service || files?.length) throw new Error('Select a speech provider and provide text.');
+            resolveSpeech(service, request.model, request);
+            supported = true;
+            continue;
+          }
           if (!(adapter instanceof CustomRecipeAdapter)) throw new Error('Provider has no media recipe.');
           const model = DynamicRouter.resolveTargetModel(id, request.mode, request.model, 'main', adapter.recipe.response.modes[request.mode]?.generation?.models) || undefined;
           if (request.model && !model) throw new Error('[MODEL_SELECTION_FAILED] The requested model is unavailable for this media mode.');
@@ -1000,7 +1061,7 @@ export class TransgenticMcpServer {
 
     const modeProperty = {
       type: 'string',
-      enum: ['general', 'coding', 'writing', 'image', 'video', 'music'],
+      enum: ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'],
       description: 'Optional task mode hint affecting routing and output structure. Writing is a backend mode with prose guidance that uses the General route configuration.',
     };
 
@@ -1034,7 +1095,7 @@ export class TransgenticMcpServer {
           type: 'object',
           properties: {
             prompt: { type: 'string' },
-            mode: { type: 'string', enum: ['image', 'video', 'music'] },
+            mode: { type: 'string', enum: ['image', 'video', 'music', 'audio'] },
             provider: { type: 'string' },
             model: { type: 'string' },
             settings: { type: 'object' },
@@ -1066,7 +1127,7 @@ export class TransgenticMcpServer {
             prompt: { type: 'string', description: 'The prompt or instruction to execute.' },
             mode: {
               type: 'string',
-              enum: ['general', 'coding', 'writing', 'image', 'video', 'music'],
+              enum: ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'],
               description: 'Optional task mode hint affecting model routing & output structuring. If omitted, automatically classified.',
             },
             provider: {
@@ -1273,13 +1334,16 @@ export class TransgenticMcpServer {
           required: ['prompt'],
         },
       },
+      { name: 'generate_audio', description: 'Generate spoken audio from the supplied text and save it locally.',
+        inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, provider: { type: 'string' },
+          model: { type: 'string' }, settings: { type: 'object' }, provider_settings: { type: 'object' }, ...sessionProperties }, required: ['prompt'] } },
       { name: 'get_media_capabilities', description: 'Discover current media recipe settings, defaults, attachment limits and availability.', inputSchema: { type: 'object', properties: {} } },
       {
         name: 'list_models',
         description: 'List model IDs and availability for enabled providers. Use these IDs for model routing.',
         inputSchema: { type: 'object', properties: {
           provider: { type: 'string' },
-          mode: { type: 'string', enum: ['general', 'coding', 'writing', 'image', 'video', 'music'] },
+          mode: { type: 'string', enum: ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'] },
           refresh: { type: 'boolean' },
         } },
       },
@@ -1287,7 +1351,7 @@ export class TransgenticMcpServer {
         name: 'get_model_routes',
         description: 'Read saved provider order, default models, and model fallback order.',
         inputSchema: { type: 'object', properties: {
-          mode: { type: 'string', enum: ['general', 'coding', 'writing', 'image', 'video', 'music'] },
+          mode: { type: 'string', enum: ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'] },
           pipeline: { type: 'string', enum: ['main', 'co'] },
         } },
       },
@@ -1328,7 +1392,7 @@ export class TransgenticMcpServer {
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
     }
     if (name === 'list_models' || name === 'get_model_routes') {
-      const allowedModes = ['general', 'coding', 'writing', 'image', 'video', 'music'];
+      const allowedModes = ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'];
       if (args.mode !== undefined && !allowedModes.includes(args.mode)) throw new Error('Invalid mode.');
       const mode = args.mode === undefined ? undefined : normalizeRouteMode(args.mode);
       if (name === 'get_model_routes') {
@@ -1350,14 +1414,15 @@ export class TransgenticMcpServer {
         if (!cli && args.refresh) await globalSessionManager.refreshModels(provider, true).catch(() => {});
         const service = ServiceManifestManager.getManifest().services[provider];
         const choices = mode ? ServiceManifestManager.getModelsForMode(provider, mode) : service?.models || [];
+        const unverified = cli?.state === 'unverified';
         return choices.filter(model => !isLegacyCurrentEffort(model.id)).map(model => ({
           provider, id: model.id, displayName: model.displayName,
           baseModel: parseEffortModel(model.id).model, reasoningEffort: parseEffortModel(model.id).effort,
           modes: (model.modes || [model.mode || 'general']).filter(routeMode =>
             !service || isModelAllowedForMode(service, model.id, routeMode)),
-          available: model.enabled !== false && model.userEnabled !== false && (model.id === 'default' || model.discoveredAvailable !== false),
+          available: model.enabled !== false && model.userEnabled !== false && (model.id === 'default' || (!unverified && model.discoveredAvailable !== false)),
           source: model.id === 'default' ? 'provider_default' :
-            cli ? (cli.message?.includes('cache') ? 'native_cache' : 'native_cli') :
+            cli ? (unverified ? 'native_cache' : 'native_cli') :
             globalSessionManager.getAdapter(provider) instanceof CustomRecipeAdapter ? 'webview_catalog' : 'configured_catalog',
         }));
       }))).flat();
@@ -1425,12 +1490,17 @@ export class TransgenticMcpServer {
       mode = 'video';
       isStrictExplicitMode = true;
     }
+    if (name === 'generate_audio') {
+      if (args.files !== undefined) throw new Error('Speech generation accepts text only.');
+      mode = 'audio';
+      isStrictExplicitMode = true;
+    }
     if (name === 'generate_music') {
       if (args.files !== undefined) throw new Error('generate_music does not accept attachments.');
       mode = 'music';
       isStrictExplicitMode = true;
     }
-    if (args.mode && ['general', 'coding', 'writing', 'image', 'video', 'music'].includes(args.mode)) {
+    if (args.mode && ['general', 'coding', 'writing', 'image', 'video', 'music', 'audio'].includes(args.mode)) {
       mode = args.mode;
       isStrictExplicitMode = true;
     }
@@ -1554,6 +1624,10 @@ export class TransgenticMcpServer {
 
     const attempts = candidateProviders.flatMap(providerId => {
       const overrides = params.modelOverrides?.get(providerId);
+      if (effectiveMode === 'audio' || (effectiveMode === 'music' && ServiceManifestManager.getManifest().services[providerId]?.musicGeneration) || (effectiveMode === 'video' && ServiceManifestManager.getManifest().services[providerId]?.videoGeneration) || (effectiveMode === 'image' && ServiceManifestManager.getManifest().services[providerId]?.imageGeneration)) {
+        const selected = explicitModel || overrides?.[0] || DynamicRouter.getRule(effectiveMode, pipeline).providerModels?.[providerId]?.defaultModelId;
+        return [{ providerId, model: selected }];
+      }
       const adapter = globalSessionManager.getAdapter(providerId);
       const mediaModels = adapter instanceof CustomRecipeAdapter && (effectiveMode === 'image' || effectiveMode === 'video' || effectiveMode === 'music')
         ? adapter.recipe.response.modes[effectiveMode]?.generation?.models : undefined;
@@ -1576,8 +1650,11 @@ export class TransgenticMcpServer {
       }
       throwIfCancelled(reqAbortController?.signal || abortSignal);
       const candidateAdapter = globalSessionManager.getAdapter(providerId);
-      if ((requestedModel && !DynamicRouter.isCompatibleModel(providerId, effectiveMode, requestedModel)) ||
-          (effort && attemptModel && !DynamicRouter.isCompatibleModel(providerId, effectiveMode, attemptModel))) {
+      const imageApi = effectiveMode === 'image' && ServiceManifestManager.getManifest().services[providerId]?.imageGeneration;
+      const videoApi = effectiveMode === 'video' && ServiceManifestManager.getManifest().services[providerId]?.videoGeneration;
+      const musicApi = effectiveMode === 'music' && ServiceManifestManager.getManifest().services[providerId]?.musicGeneration;
+      if (!musicApi && !videoApi && !imageApi && effectiveMode !== 'audio' && ((requestedModel && !DynamicRouter.isCompatibleModel(providerId, effectiveMode, requestedModel)) ||
+          (effort && attemptModel && !DynamicRouter.isCompatibleModel(providerId, effectiveMode, attemptModel)))) {
         lastCandidateError = new Error('[MODEL_SELECTION_FAILED] The requested model is unavailable for this mode.');
         continue;
       }
@@ -1597,6 +1674,67 @@ export class TransgenticMcpServer {
         continue;
       }
       reportProgress?.(`Routing to ${getProviderDisplayName(providerId)}`);
+
+      if (imageApi || videoApi || musicApi || effectiveMode === 'audio') {
+        const service = ServiceManifestManager.getManifest().services[providerId];
+        if (!service || (effectiveMode === 'audio' && !service.speech)) {
+          lastCandidateError = new Error('Install and configure an API recipe with speech generation.');
+          continue;
+        }
+        if (attachments.length) {
+          lastCandidateError = new Error('This generation recipe accepts text only.');
+          continue;
+        }
+        const signal = reqAbortController?.signal || abortSignal;
+        const preferences = params.requestEnvelope?.mediaPreferences;
+        const mode = imageApi ? 'image' : videoApi ? 'video' : musicApi ? 'music' : 'audio';
+        let model: string;
+        let settings: MediaSettings;
+        let generate: () => Promise<Buffer>;
+        try {
+          if (mode === 'music') {
+            model = resolveMusic(service, requestedModel, preferences);
+            settings = {};
+            generate = () => generateGoogleMusic(service.baseUrl!, providerApiKey(service)!, model, maskedText, signal);
+          } else if (mode === 'video') {
+            model = resolveVideo(service, requestedModel, preferences);
+            settings = {};
+            const key = providerApiKey(service)!;
+            const baseUrl = service.baseUrl!;
+            generate = async () => {
+              const id = await submitXaiVideo(baseUrl, key, model, maskedText, signal);
+              params.onMediaState?.({ provider: providerId, remoteVideo: { requestId: id, baseUrl } });
+              return pollXaiVideo(baseUrl, key, id, signal);
+            };
+          } else if (mode === 'image') {
+            const selected = resolveImage(service, requestedModel, preferences);
+            model = selected.model;
+            settings = { size: selected.size };
+            generate = () => generateApiImage(service, maskedText, selected, signal);
+          } else {
+            const selected = resolveSpeech(service, requestedModel, preferences);
+            model = selected.model;
+            settings = { voice: selected.voice };
+            generate = () => synthesizeSpeech(service, maskedText, selected, signal);
+          }
+        } catch (error) {
+          lastCandidateError = error;
+          continue;
+        }
+        params.onMediaState?.({ provider: providerId, model, settings, submitted: true });
+        const bytes = await observeApiRequest(service, generate, signal);
+        const saved = await globalAssetManager.saveMediaAsset(bytes, mode, mode === 'audio' ? 'speech' : mode, undefined, mode);
+        try {
+          await validateMediaArtifact(saved.filePath, mode);
+        } catch (error) {
+          await fs.promises.unlink(saved.filePath);
+          throw error;
+        }
+        executionResult = { provider: providerId, modelUsed: model, text: '', mediaPath: saved.filePath, effectiveSettings: settings };
+        successfulProvider = providerId;
+        successfulAccount = { id: providerId + '_api', alias: service.name };
+        break;
+      }
 
       if (['image', 'video', 'music'].includes(effectiveMode) && !(globalSessionManager.getAdapter(providerId) instanceof CustomRecipeAdapter)) {
         lastCandidateError = new Error('[MEDIA_SETTINGS_UNSUPPORTED] This provider has no verified media recipe.');
@@ -1934,8 +2072,9 @@ export class TransgenticMcpServer {
       let isNewChat = false;
       let mediaSubmissionAttempted = false;
       const mediaSubmitted = () => {
-        if (!['image', 'video', 'music'].includes(effectiveMode)) return;
+        if (!['image', 'video', 'music', 'audio'].includes(effectiveMode)) return;
         mediaSubmissionAttempted = true;
+        reportProgress?.(`Waiting for ${getProviderDisplayName(providerId)} media response`);
         params.onMediaState?.({ provider: providerId, model: targetModel, settings: effectiveSettings, submitted: true });
       };
       try {
@@ -1945,7 +2084,9 @@ export class TransgenticMcpServer {
           this.updateCoreState('processing', providerId, `Processing on ${providerId} (${activeAccount.alias})...`);
           globalSessionManager.updateProviderState(providerId, 'busy');
 
+          reportProgress?.(`Waiting for ${getProviderDisplayName(providerId)} request pacing`);
           await globalRateLimiter.applyJitter(effectiveMode);
+          reportProgress?.(`Opening ${getProviderDisplayName(providerId)} conversation`);
 
           const projectMeta = {
             projectName,
@@ -2029,74 +2170,77 @@ export class TransgenticMcpServer {
             }
           }
 
-          if (executionAdapter instanceof CustomRecipeAdapter &&
-              executionAdapter.recipe.auth?.requireLoggedInSelector &&
-              !await executionAdapter.waitForAuthStatus(6_000, reqAbortController?.signal || abortSignal)) {
-            const currentUrl = (contents?.getURL() || '').toLowerCase();
-            if (currentUrl.includes('/sorry/')) {
-              throw new Error(`[PROVIDER_ACTION_REQUIRED] ${getProviderDisplayName(providerId)} requested a browser verification check. Open the provider drawer to complete it.`);
-            }
-            throw new Error(`[PROVIDER_ACTION_REQUIRED] Sign in to ${getProviderDisplayName(providerId)} in Transgentic or use Chrome Sync before selecting a model or sending a prompt.`);
-          }
-
-          const statusCheck = await executionAdapter.checkRateLimit();
-          if (statusCheck.isRateLimited) {
-            throw new Error(`[RATE_LIMIT] ${providerId} reported rate limit or usage cap.`);
-          }
-          globalRateLimiter.recordRequest(providerId);
-
-          if (['image', 'video', 'music'].includes(effectiveMode) && executionAdapter instanceof CustomRecipeAdapter) {
-            await executionAdapter.prepareMediaPage(effectiveMode);
-          }
-          const selectModel = async () => {
-            await ModelScraperEngine.selectModelAndEffort(providerId, targetModel, effort, contents);
-            globalSessionManager.recordVerifiedModelEffort(providerId, targetModel, effort, activeAccount.partitionKey);
-          };
-          // Verify the named model with the native media tool active.
-          const hasMediaModelPicker = chatGptImage ||
-            (providerId === 'gemini' && (effectiveMode === 'image' || effectiveMode === 'video'));
-          const selectMediaModel = hasMediaModelPicker &&
-            targetModel && targetModel !== 'default' ? selectModel : undefined;
-          if (!selectMediaModel) await selectModel();
-
-          const directGeminiMedia = providerId === 'gemini' && ['image', 'video', 'music'].includes(effectiveMode);
-          const formatNewChatPrompt = () => {
-            // Gemini's native media tool already supplies its own task context.
-            if (directGeminiMedia) return maskedText;
-            let promptToSend = maskedText;
-            if (isAgenticClient && isBalanced) {
-              promptToSend = wrapBalancedAgenticPrompt(promptToSend, taskIntent || effectiveMode);
-            } else if (isAgenticClient) {
-              promptToSend = wrapUnbalancedAgenticPrompt(promptToSend, taskIntent || effectiveMode);
-            }
-            if (this.config?.recall && recall.enabled) {
-              promptToSend = applyRecallPipeline(promptToSend, this.config.recall, effectiveMode);
-            }
-            return promptToSend;
-          };
-          let promptToSend = isNewChat ? formatNewChatPrompt() : maskedText;
-
-          // Local Zero-Leak & Compact (Coding mode only)
-          if (effectiveMode === 'coding' && activeLocalLlmConfig?.enabled && activeLocalLlmConfig?.localZeroLeak) {
-            const leakResult = globalLocalZeroLeakManager.sanitizePrompt(promptToSend, reqId);
-            promptToSend = leakResult.sanitizedText;
-          }
-          if (effectiveMode === 'coding' && activeLocalLlmConfig?.enabled && activeLocalLlmConfig?.localCompact) {
-            const compactResult = await globalLocalCompactManager.compactPrompt(
-              promptToSend,
-              activeLocalLlmConfig,
-              reqAbortController?.signal || abortSignal
-            );
-            if (compactResult.wasCompacted) {
-              promptToSend = compactResult.compactedText;
-            }
-          }
-
           let adapterResult: any;
+          reportProgress?.(`Waiting for the ${getProviderDisplayName(providerId)} composer`);
           const releaseDomLock = await executionAdapter.acquireDomLock();
           try {
             throwIfCancelled(reqAbortController?.signal || abortSignal);
-            reportProgress?.(`Generating response with ${getProviderDisplayName(providerId)}`);
+            if (executionAdapter instanceof CustomRecipeAdapter &&
+                executionAdapter.recipe.auth?.requireLoggedInSelector &&
+                !await executionAdapter.waitForAuthStatus(6_000, reqAbortController?.signal || abortSignal)) {
+              const currentUrl = (contents?.getURL() || '').toLowerCase();
+              if (currentUrl.includes('/sorry/')) {
+                throw new Error(`[PROVIDER_ACTION_REQUIRED] ${getProviderDisplayName(providerId)} requested a browser verification check. Open the provider drawer to complete it.`);
+              }
+              throw new Error(`[PROVIDER_ACTION_REQUIRED] Sign in to ${getProviderDisplayName(providerId)} in Transgentic or use Chrome Sync before selecting a model or sending a prompt.`);
+            }
+
+            const statusCheck = await executionAdapter.checkRateLimit();
+            if (statusCheck.isRateLimited) {
+              throw new Error(`[RATE_LIMIT] ${providerId} reported rate limit or usage cap.`);
+            }
+            globalRateLimiter.recordRequest(providerId);
+
+            if (['image', 'video', 'music'].includes(effectiveMode) && executionAdapter instanceof CustomRecipeAdapter) {
+              await executionAdapter.prepareMediaPage(effectiveMode);
+            }
+            const selectModel = async () => {
+              reportProgress?.(`Selecting ${targetModel || "default"} on ${getProviderDisplayName(providerId)}`);
+              await ModelScraperEngine.selectModelAndEffort(providerId, targetModel, effort, contents);
+              globalSessionManager.recordVerifiedModelEffort(providerId, targetModel, effort, activeAccount.partitionKey);
+            };
+            // Verify the named model with the native media tool active.
+            const hasMediaModelPicker = chatGptImage ||
+              (providerId === 'gemini' && (effectiveMode === 'image' || effectiveMode === 'video'));
+            const selectMediaModel = hasMediaModelPicker &&
+              targetModel && targetModel !== 'default' ? selectModel : undefined;
+            if (!selectMediaModel) await selectModel();
+
+            const directGeminiMedia = providerId === 'gemini' && ['image', 'video', 'music'].includes(effectiveMode);
+            const formatNewChatPrompt = () => {
+              // Gemini's native media tool already supplies its own task context.
+              if (directGeminiMedia) return maskedText;
+              let promptToSend = maskedText;
+              if (isAgenticClient && isBalanced) {
+                promptToSend = wrapBalancedAgenticPrompt(promptToSend, taskIntent || effectiveMode);
+              } else if (isAgenticClient) {
+                promptToSend = wrapUnbalancedAgenticPrompt(promptToSend, taskIntent || effectiveMode);
+              }
+              if (this.config?.recall && recall.enabled) {
+                promptToSend = applyRecallPipeline(promptToSend, this.config.recall, effectiveMode);
+              }
+              return promptToSend;
+            };
+            let promptToSend = isNewChat ? formatNewChatPrompt() : maskedText;
+
+            // Local Zero-Leak & Compact (Coding mode only)
+            if (effectiveMode === 'coding' && activeLocalLlmConfig?.enabled && activeLocalLlmConfig?.localZeroLeak) {
+              const leakResult = globalLocalZeroLeakManager.sanitizePrompt(promptToSend, reqId);
+              promptToSend = leakResult.sanitizedText;
+            }
+            if (effectiveMode === 'coding' && activeLocalLlmConfig?.enabled && activeLocalLlmConfig?.localCompact) {
+              const compactResult = await globalLocalCompactManager.compactPrompt(
+                promptToSend,
+                activeLocalLlmConfig,
+                reqAbortController?.signal || abortSignal
+              );
+              if (compactResult.wasCompacted) {
+                promptToSend = compactResult.compactedText;
+              }
+            }
+
+            throwIfCancelled(reqAbortController?.signal || abortSignal);
+            reportProgress?.(`Preparing prompt for ${getProviderDisplayName(providerId)}`);
             try {
               adapterResult = await executionAdapter.executePrompt(promptToSend, effectiveMode, projectMeta, undefined, reqAbortController?.signal || abortSignal, attachments, effectiveSettings, targetModel, mediaSubmitted, selectMediaModel);
             } catch (promptErr: any) {
@@ -2156,7 +2300,7 @@ export class TransgenticMcpServer {
           }
           throwIfCancelled(reqAbortController?.signal || abortSignal);
 
-          if (!['image', 'video', 'music'].includes(effectiveMode) && !adapterResult?.text?.trim() && !adapterResult?.media) {
+          if (!['image', 'video', 'music', 'audio'].includes(effectiveMode) && !adapterResult?.text?.trim() && !adapterResult?.media) {
             throw new Error(`${providerId} returned an empty response.`);
           }
 
@@ -2430,44 +2574,14 @@ export class TransgenticMcpServer {
       const { mode: effectiveMode, intent: taskIntent, isAutoDetected } = DynamicRouter.classifyMode(rawPrompt, mode, isStrictExplicitMode);
       effectiveResponseMode = effectiveMode;
       const preferences = normalizeMediaPreferences(mediaPreferences);
-      if (!['image', 'video', 'music'].includes(effectiveMode) && (preferences.settings || preferences.provider_settings)) throw new Error('Media settings require a media mode.');
+      if (!['image', 'video', 'music', 'audio'].includes(effectiveMode) && (preferences.settings || preferences.provider_settings)) throw new Error('Media settings require a media mode.');
       throwIfCancelled(abortSignal);
-
-      if (effectiveMode === 'audio') {
-        resolvedTemporaryChat = temporaryChat === true;
-        ({ maskedText, replacementsCount } = globalBlindingEngine.blind(rawPrompt, contextId, { persist: !resolvedTemporaryChat }));
-        const unavailableLog: McpRequestLog = {
-          id: reqId,
-          timestamp: startTime,
-          mode: 'audio',
-          intent: 'audio',
-          targetProvider: 'none',
-          status: 'failed',
-          outcome: 'failed',
-          maskedSecretsCount: replacementsCount,
-          promptSnippet: maskedText.slice(0, 160),
-          promptText: maskedText,
-          responseText: AUDIO_MODE_UNAVAILABLE_MESSAGE,
-          responseSnippet: AUDIO_MODE_UNAVAILABLE_MESSAGE.slice(0, 160),
-          durationMs: Date.now() - startTime,
-          autoClassified: isAutoDetected,
-          isQuickPrompt: Boolean(isQuickPrompt),
-          temporaryChat: resolvedTemporaryChat,
-        };
-        this.addLog(unavailableLog);
-        this.updateCoreState('idle');
-        return withResponseDetails({
-          isError: true,
-          content: [{ type: 'text', text: AUDIO_MODE_UNAVAILABLE_MESSAGE }],
-          metadata: { mode: 'audio', intent: 'audio', directive: 'audio_provider_unavailable', durationMs: Date.now() - startTime, temporaryChat: resolvedTemporaryChat },
-        }, { status: 'failed', mode: 'audio', responseProfile });
-      }
 
       const balancedModeConfig = this.config?.balancedMode ?? this.config?.coding?.balancedMode ?? true;
       const isBalanced = isQuickPrompt ? (effectiveMode === 'coding' && balancedModeConfig) : balancedModeConfig;
       const doubleAgentCfg = this.config?.doubleAgent ?? { enabled: false, includeLocalLlm: false };
       const scenario = determineDispatchScenario(isBalanced, doubleAgentCfg, effectiveMode);
-      const shouldRunScenario2 = !['image', 'video', 'music'].includes(effectiveMode) && !forcedProvider && scenario === 'scenario_2_dual_dispatch';
+      const shouldRunScenario2 = !['image', 'video', 'music', 'audio'].includes(effectiveMode) && !forcedProvider && scenario === 'scenario_2_dual_dispatch';
 
       let candidateProviders: ProviderId[] = forcedProvider
         ? [forcedProvider]
@@ -3019,30 +3133,22 @@ export class TransgenticMcpServer {
 
   public async start(): Promise<number> {
     return new Promise((resolve, reject) => {
-      const tryListen = (attemptPort: number) => {
-        const lanEnabled = this.config?.serverAccess?.lanEnabled === true;
-        const bindHost = lanEnabled ? '0.0.0.0' : '127.0.0.1';
-        const displayHost = lanEnabled ? (this.config?.serverAccess?.advertisedAddress || '0.0.0.0') : '127.0.0.1';
-        this.httpServer = this.app
-          .listen(attemptPort, bindHost, () => {
-            const address = this.httpServer?.address();
-            this.port = address && typeof address !== 'string' ? address.port : attemptPort;
-            globalCliRuntime.setGatewayPort(this.port);
-            console.log(`[Transgentic MCP Server] Listening on http://${displayHost}:${this.port}`);
-            resolve(this.port);
-          })
-          .on('error', (err: any) => {
-            if (err.code === 'EADDRINUSE') {
-              console.warn(`[Transgentic MCP Server] Port ${attemptPort} in use, trying ${attemptPort + 1}`);
-              tryListen(attemptPort + 1);
-            } else {
-              console.error('[Transgentic MCP Server] Failed to start:', err);
-              reject(err);
-            }
-          });
-      };
-
-      tryListen(this.port);
+      const lanEnabled = this.config?.serverAccess?.lanEnabled === true;
+      const bindHost = lanEnabled ? '0.0.0.0' : '127.0.0.1';
+      const displayHost = lanEnabled ? (this.config?.serverAccess?.advertisedAddress || '0.0.0.0') : '127.0.0.1';
+      const server = this.app.listen(this.port, bindHost, () => {
+        const address = server.address();
+        if (address && typeof address !== 'string') this.port = address.port;
+        globalCliRuntime.setGatewayPort(this.port);
+        console.log(`[Transgentic MCP Server] Listening on http://${displayHost}:${this.port}`);
+        resolve(this.port);
+      });
+      this.httpServer = server;
+      server.on('error', (error) => {
+        if (this.httpServer === server && !server.listening) this.httpServer = null;
+        console.error('[Transgentic MCP Server] Listener error:', error);
+        reject(error);
+      });
     });
   }
 
@@ -3062,11 +3168,22 @@ export class TransgenticMcpServer {
   }
 
   public async restart(newPort?: number): Promise<number> {
+    const previousPort = this.port;
+    const wasListening = this.httpServer?.listening;
     await this.stop();
     if (newPort && typeof newPort === 'number') {
       this.port = newPort;
     }
-    return await this.start();
+    try {
+      return await this.start();
+    } catch (error) {
+      const changedPort = this.port !== previousPort;
+      this.port = previousPort;
+      if (wasListening && changedPort) {
+        await this.start().catch(() => {});
+      }
+      throw error;
+    }
   }
 
   public getPort(): number {

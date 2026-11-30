@@ -18,7 +18,7 @@ export function parseMediaRequest(body: unknown): MediaRequest {
   const b = body as Record<string, unknown>;
   const allowed = new Set(['mode', 'prompt', 'provider', 'model', 'settings', 'provider_settings', 'files', 'thread_id', 'new_thread', 'temporary_chat', 'chat_mode', 'project_name']);
   if (Object.keys(b).some(k => !allowed.has(k))) throw new Error('Unknown media request field.');
-  if (!['image', 'video', 'music'].includes(String(b.mode)) || typeof b.prompt !== 'string' || !b.prompt.trim() || b.prompt.length > 200000) throw new Error('Valid mode and nonempty prompt (at most 200000 characters) are required.');
+  if (!['image', 'video', 'music', 'audio'].includes(String(b.mode)) || typeof b.prompt !== 'string' || !b.prompt.trim() || b.prompt.length > 200000) throw new Error('Valid mode and nonempty prompt (at most 200000 characters) are required.');
   for (const k of ['provider', 'model', 'thread_id', 'project_name']) if (b[k] !== undefined && (typeof b[k] !== 'string' || !b[k] || (b[k] as string).length > 256)) throw new Error(`Invalid ${k}.`);
   for (const k of ['new_thread', 'temporary_chat']) if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new Error(`Invalid ${k}.`);
   validateChatMode(b.chat_mode, b.temporary_chat);
@@ -40,7 +40,7 @@ export async function enqueueMediaJob(options: MediaJobOptions, body: unknown, o
     const request = parseMediaRequest(body);
     const staged = await AttachmentManager.stage(request.files, { loopback, mode: request.mode });
     cleanup = staged.cleanup;
-    if (request.mode === 'music' && staged.envelope.files.length || staged.envelope.files.some(file => request.mode === 'image' ? file.kind !== 'image' : file.kind !== 'image' && file.kind !== 'video')) throw new Error('Only supported reference images/video files may be supplied to media jobs.');
+    if ((request.mode === 'music' || request.mode === 'audio') && staged.envelope.files.length || staged.envelope.files.some(file => request.mode === 'image' ? file.kind !== 'image' : file.kind !== 'image' && file.kind !== 'video')) throw new Error('Only supported reference images/video files may be supplied to media jobs.');
     const identity = canonicalMediaIdentity(request, staged.envelope.identity);
     const store = options.store();
     const existing = store.findIdempotent(owner, identity, key);

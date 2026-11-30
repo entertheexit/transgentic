@@ -1,3 +1,4 @@
+import './fixtures/keychain.js';
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { DynamicRouter } from '../src/main/mcp/router.js';
 import { ServiceManifestManager } from '../src/main/registry/serviceManifest.js';

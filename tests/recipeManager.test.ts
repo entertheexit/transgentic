@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -10,21 +11,21 @@ import { confirmRecipeInstallation } from '../src/main/registry/recipeConsent.js
 
 it('updates only the retired ChatGPT image action in healed recipes', () => {
   const manager = new RecipeManager();
-  const directory = fs.mkdtempSync(path.join(manager.getStorageDirectory(), 'legacy-image-'));
+  const directory = fs.mkdtempSync(path.join(tmpdir(), 'legacy-image-'));
   try {
     manager.setStorageDirectory(directory);
     const recipe = structuredClone(BUILTIN_RECIPES.chatgpt);
     const generation = recipe.response.modes.image!.generation!;
     const steps = generation.activationSteps!;
     const legacy = { action: 'click', target: { selectors: 'button[data-list-navigation-item]:has(svg path[d^="M7 21.005c-2.211"])' } };
-    const file = path.join(manager.getHealedDirectory(), 'chatgpt.json');
+    const file = path.join(manager.getHealedDirectory(), 'chatgpt.webview.recipe.json');
     generation.activationSteps = [steps[0], legacy as typeof steps[number]];
     fs.writeFileSync(file, JSON.stringify(recipe));
     manager.setStorageDirectory(directory);
 
     const resolved = manager.getRecipe('chatgpt')?.response.modes.image?.generation?.activationSteps;
     expect(resolved).toEqual(steps);
-    expect(JSON.parse(fs.readFileSync(file, 'utf8')).response.modes.image.generation.activationSteps[1]).toEqual(legacy);
+    expect(JSON.parse(fs.readFileSync(path.join(manager.getHealedDirectory(), 'chatgpt.webview', 'recipe.json'), 'utf8')).response.modes.image.generation.activationSteps[1]).toEqual(legacy);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -449,11 +450,9 @@ describe('Custom Recipe System Unit Tests', () => {
       expect(service.models).toHaveLength(2);
       expect(service.models[0].id).toBe('model-turbo');
 
-      // Verify persistence file was written
-      expect(fs.existsSync(storageFile)).toBe(true);
-      const fileContent = JSON.parse(fs.readFileSync(storageFile, 'utf-8'));
-      expect(Array.isArray(fileContent)).toBe(true);
-      expect(fileContent.some((r: any) => r.id === 'test_ai_portal')).toBe(true);
+      const manifestPath = path.join(recipeManager.getCustomDirectory(), 'test_ai_portal.webview', 'recipe.json');
+      expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).id).toBe('test_ai_portal');
+      expect(fs.existsSync(storageFile)).toBe(false);
     });
 
     it('should throw when attempting to install an invalid recipe', async () => {

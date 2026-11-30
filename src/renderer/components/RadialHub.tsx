@@ -677,7 +677,8 @@ export const RadialHub: React.FC<RadialHubProps> = ({
         {visibleProviders.map(({ id, name, defaultModel }) => {
           const sEntry = servicesManifest?.services?.[id];
           const isApiProvider = sEntry?.providerType === 'api' || id.startsWith('api_');
-          const isApiConfigured = isApiProvider && Boolean(sEntry?.baseUrl);
+          const apiStatus = sEntry?.apiConnectionStatus ?? 'Needs setup';
+          const apiConnected = apiStatus === 'Connected';
           const theme = getProviderTheme(id, sEntry);
           const Icon = theme.icon;
 
@@ -693,7 +694,7 @@ export const RadialHub: React.FC<RadialHubProps> = ({
 
           const isDevDisabled = sEntry?.enabled === false;
           const isAuthed = isApiProvider
-            ? (!isDevDisabled && isApiConfigured)
+            ? (!isDevDisabled && apiConnected)
             : (provider.isAuthenticated && !isDevDisabled);
           const isSyncing = !isApiProvider && (provider.state === 'busy' || (provider as any).isSyncing) && !isDevDisabled;
 
@@ -744,7 +745,7 @@ export const RadialHub: React.FC<RadialHubProps> = ({
                         Disabled in ai_services.json manifest
                       </span>
                     ) : isApiProvider ? (
-                      isApiConfigured ? (
+                      apiConnected ? (
                         <>
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                           <span className="text-[10px] text-slate-400 font-mono">
@@ -753,7 +754,7 @@ export const RadialHub: React.FC<RadialHubProps> = ({
                         </>
                       ) : (
                         <span className="text-[10px] text-slate-500 font-mono">
-                          Configured in Settings (Custom API)
+                          {apiStatus}
                         </span>
                       )
                     ) : isSyncing ? (
@@ -792,7 +793,7 @@ export const RadialHub: React.FC<RadialHubProps> = ({
                     Bypassed
                   </span>
                 ) : isApiProvider ? (
-                  isApiConfigured ? (
+                  apiConnected ? (
                     <div
                       className="p-1 rounded-full text-emerald-400 bg-emerald-500/10 border border-emerald-500/20"
                       title="API Endpoint Ready"

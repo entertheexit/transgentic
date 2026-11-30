@@ -1,6 +1,6 @@
 import type { CliProviderId } from '../../shared/cli.js';
 import type { ExecutionPolicy } from './executionPolicy.js';
-import { CliProcess } from './processRunner.js';
+import { CliProcess, cliDiagnosticMessage } from './processRunner.js';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import type { StagedAttachment } from '../../shared/attachments.js';
@@ -47,7 +47,10 @@ export async function executeAdapter(id: CliProviderId, proc: CliProcess, input:
           if (event.type === 'item.completed' && event.item?.type === 'file_change') actions.fileChanges++;
           if (event.type === 'thread.started') codexSession = event.thread_id;
           if (event.type === 'item.completed' && event.item?.type === 'agent_message') codexText = boundedText(event.item.text || '');
-          if (event.type === 'turn.failed') return stop(undefined, new Error('Codex could not complete the turn. Check native sign-in and the selected model.'));
+          if (event.type === 'turn.failed') {
+            const detail = typeof event.error?.message === 'string' ? cliDiagnosticMessage(event.error.message) : undefined;
+            return stop(undefined, new Error(detail || 'Codex could not complete the turn. Check native sign-in and the selected model.'));
+          }
           if (event.type === 'turn.completed') stop({ text: codexText, sessionId: codexSession || input.sessionId, usage: event.usage, actions });
         } else if (id === 'cli_claude_code') {
           if (event.type === 'system' && event.subtype === 'init') model = event.model;

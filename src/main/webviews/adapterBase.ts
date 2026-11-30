@@ -746,15 +746,32 @@ export abstract class BaseProviderAdapter {
    */
   protected async loadNewChatPage(target: string): Promise<void> {
     if (!this.webContents || this.webContents.isDestroyed()) throw new Error('Provider browser view is unavailable.');
+    const contents = this.webContents;
+    const load = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          contents.loadURL(target),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error('Provider navigation timed out before submission.'));
+              if (!contents.isDestroyed()) contents.stop();
+            }, 30_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     try {
-      await this.webContents.loadURL(target);
+      await load();
     } catch (error: any) {
       // Only new, pre-submission navigation is safe to retry. Never suppress the
       // failure or accept an old conversation that happens to remain on screen.
       const transient = error?.code === 'ERR_FAILED' || error?.errno === -2 || /ERR_FAILED \(-2\)/.test(String(error?.message || ''));
       if (!transient || this.webContents.isDestroyed()) throw error;
       await new Promise(resolve => setTimeout(resolve, 300));
-      await this.webContents.loadURL(target);
+      await load();
     }
   }
 

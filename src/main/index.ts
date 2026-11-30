@@ -1,3 +1,9 @@
+import { onApiConnectionChange } from './registry/apiConnection.js';
+import { publicManifest } from './security/providerCredentials.js';
+import { providerApiKey } from './security/providerCredentials.js';
+import { catalogIdentity, runtimeProviderId } from '../shared/recipeCatalog.js';
+import { installedRecipeMetadata, installOfficialRecipe, installedCliAdapters, installedCloudRepositories, readCloudRecipe, readLocalRecipePresets } from './registry/officialRecipes.js';
+import { loadRecipeCatalog } from './registry/githubRecipeCatalog.js';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { globalCliRuntime, normalizeCliConfig } from './cli/cliRuntimeManager.js';
@@ -122,6 +128,7 @@ function loadPersistedConfig(): TransgenticConfig {
         image: true,
         video: true,
         music: true,
+        audio: true,
       },
     },
     routes: DynamicRouter.getRouteMatrix(),
@@ -141,6 +148,7 @@ function loadPersistedConfig(): TransgenticConfig {
         image: true,
         video: true,
         music: true,
+        audio: true,
       },
     },
     agentHaltGuard: {
@@ -149,6 +157,7 @@ function loadPersistedConfig(): TransgenticConfig {
       image: true,
       video: true,
       music: true,
+      audio: true,
     },
     temporaryChat: { ...DEFAULT_TEMPORARY_CHAT },
     temporaryChatModeVersion: 1,
@@ -193,7 +202,7 @@ function loadPersistedConfig(): TransgenticConfig {
       if (!parsed.recall) {
         parsed.recall = defaults.recall;
       } else {
-        parsed.recall.modes = normalizeModeFlags(parsed.recall.modes);
+        parsed.recall.modes = normalizeModeFlags(parsed.recall.modes, true, isLegacyModeSchema);
       }
       if (!parsed.agentHaltGuard) {
         parsed.agentHaltGuard = defaults.agentHaltGuard;
@@ -205,9 +214,19 @@ function loadPersistedConfig(): TransgenticConfig {
           image: val,
           video: val,
           music: val,
+          audio: val,
         };
       } else {
-        parsed.agentHaltGuard = normalizeModeFlags(parsed.agentHaltGuard);
+        parsed.agentHaltGuard = normalizeModeFlags(parsed.agentHaltGuard, true, isLegacyModeSchema);
+      }
+      // Old Audio represented music. Migrate per-mode preferences before enabling speech.
+      if (isLegacyModeSchema) {
+        for (const settings of [parsed.chatModes, parsed.temporaryChat]) {
+          if (settings && Object.hasOwn(settings, 'audio')) {
+            settings.music ??= settings.audio;
+            delete settings.audio;
+          }
+        }
       }
       const legacyTemporaryChat = parsed.temporaryChat;
       parsed.temporaryChat = normalizeTemporaryChatConfig(legacyTemporaryChat);
@@ -242,7 +261,7 @@ function loadPersistedConfig(): TransgenticConfig {
         parsed.doubleAgent = {
           ...defaults.doubleAgent,
           ...parsed.doubleAgent,
-          modes: normalizeModeFlags(legacyModes),
+          modes: normalizeModeFlags(legacyModes, true, isLegacyModeSchema),
         };
       }
       parsed.routes = parsed.routes
@@ -423,6 +442,8 @@ async function bootstrap() {
   }
   ModelRegistryManager.loadPersistedRegistry();
   ServiceManifestManager.getManifest();
+  await refreshInstalledCliRecipes();
+  await refreshInstalledCloudRecipes();
   AccountRegistryManager.initialize();
   globalRateLimiter.updateConfig(currentConfig);
   globalHealingManager.setTransgenticConfig(currentConfig);
@@ -448,6 +469,7 @@ function getStealthPreloadPath(): string | undefined {
 
   // 1. Initialize persistent sessions and anti-detection
   AttachmentManager.cleanupAbandonedRuns();
+  globalRecipeManager.loadOfficialWebviews();
   globalRecipeManager.initializeAllCustomRecipes();
   globalSessionManager.initializeSessions();
 
@@ -540,9 +562,15 @@ function getStealthPreloadPath(): string | undefined {
   setupIpcHandlers();
 
   // 4. Start Local MCP Server on configured port
-  const actualPort = await globalMcpServer.restart(currentConfig.port);
-  currentConfig.port = actualPort;
-  savePersistedConfig(currentConfig);
+  try {
+    currentConfig.port = await globalMcpServer.restart(currentConfig.port);
+    savePersistedConfig(currentConfig);
+  } catch (error) {
+    dialog.showErrorBox('Transgentic gateway could not start',
+      `Could not listen on port ${currentConfig.port}.\n\n${error instanceof Error ? error.message : String(error)}`);
+    app.quit();
+    return;
+  }
 
   // 5. Create Main Squircle Window
   const mainWindow = globalWindowManager.createMainWindow();
@@ -558,7 +586,7 @@ function getStealthPreloadPath(): string | undefined {
   // Verify enabled native services in the background. Each connection check is
   // answer-only and runs without a registered workspace or project permissions.
   const enabledCliProviders = CLI_IDS.filter(id => ServiceManifestManager.isServiceEnabled(id));
-  if (enabledCliProviders.length > 0) {
+  if (enabledCliProviders.length > 0 && !process.argv.includes('--skip-cli-connection-tests')) {
     void globalCliRuntime.testEnabledConnections(enabledCliProviders);
   }
 
@@ -627,11 +655,13 @@ function getStealthPreloadPath(): string | undefined {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send('temporary-chat-sessions-updated', sessions);
   });
 
-  ServiceManifestManager.onManifestUpdate((manifest) => {
+  const publishManifest = () => {
     if (!mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('services-manifest-updated', manifest);
+      mainWindow.webContents.send('services-manifest-updated', publicManifest(ServiceManifestManager.getManifest()));
     }
-  });
+  };
+  ServiceManifestManager.onManifestUpdate(publishManifest);
+  onApiConnectionChange(publishManifest);
 
   AccountRegistryManager.onAccountsUpdated((accounts) => {
     if (!mainWindow.isDestroyed()) {
@@ -760,6 +790,7 @@ function setupIpcHandlers() {
         image: true,
         video: true,
         music: true,
+        audio: true,
       },
     };
     currentConfig = {
@@ -805,6 +836,7 @@ function setupIpcHandlers() {
       image: true,
       video: true,
       music: true,
+      audio: true,
     };
     const currentVal = existingModes[mode] ?? true;
     const nextVal = enabled !== undefined ? enabled : !currentVal;
@@ -833,6 +865,7 @@ function setupIpcHandlers() {
       image: true,
       video: true,
       music: true,
+      audio: true,
     };
     currentConfig = {
       ...currentConfig,
@@ -869,6 +902,7 @@ function setupIpcHandlers() {
       image: true,
       video: true,
       music: true,
+      audio: true,
     };
     const currentVal = currentModes[mode] ?? true;
     const nextVal = enabled !== undefined ? enabled : !currentVal;
@@ -896,6 +930,7 @@ function setupIpcHandlers() {
       image: true,
       video: true,
       music: true,
+      audio: true,
     },
   });
 
@@ -903,7 +938,7 @@ function setupIpcHandlers() {
   ipcMain.handle('config:toggle-agent-guard', (_, { mode, enabled }: { mode: RouteMode; enabled?: boolean }) => {
     const currentMap = (typeof currentConfig.agentHaltGuard === 'object' && currentConfig.agentHaltGuard !== null)
       ? currentConfig.agentHaltGuard
-      : { general: true, coding: true, image: true, video: true, music: true };
+      : { general: true, coding: true, image: true, video: true, music: true, audio: true };
     const currentVal = currentMap[mode] ?? true;
     const nextVal = enabled !== undefined ? enabled : !currentVal;
     currentConfig = {
@@ -925,7 +960,7 @@ function setupIpcHandlers() {
   ipcMain.handle('config:update-agent-guard', (_, guardCfg: Partial<AgentHaltGuardConfig>) => {
     const currentMap = (typeof currentConfig.agentHaltGuard === 'object' && currentConfig.agentHaltGuard !== null)
       ? currentConfig.agentHaltGuard
-      : { general: true, coding: true, image: true, video: true, music: true };
+      : { general: true, coding: true, image: true, video: true, music: true, audio: true };
     currentConfig = {
       ...currentConfig,
       agentHaltGuard: {
@@ -952,7 +987,7 @@ function setupIpcHandlers() {
     if (win && !win.isDestroyed()) win.webContents.send('config-updated', currentConfig);
     return nextVal;
   });
-  ipcMain.handle('update-config', (_, newCfg: Partial<TransgenticConfig>) => {
+  ipcMain.handle('update-config', async (_, newCfg: Partial<TransgenticConfig>) => {
     if (newCfg.cli !== undefined) throw new Error('Use the CLI settings controls to change CLI permissions.');
     currentConfig = { ...currentConfig, ...newCfg,
       ...(newCfg.chatModes ? { chatModes: normalizeChatModePreferences(newCfg.chatModes, currentConfig.temporaryChat) } : {}),
@@ -960,6 +995,10 @@ function setupIpcHandlers() {
     if (newCfg.assetsDir) {
       globalAssetManager.setAssetsDirectory(newCfg.assetsDir);
       globalRecipeManager.setStorageDirectory(newCfg.assetsDir);
+      await refreshInstalledCliRecipes();
+      await refreshInstalledCloudRecipes();
+      globalRecipeManager.loadOfficialWebviews();
+      globalRecipeManager.initializeAllCustomRecipes();
     }
     if (newCfg.localLLM) {
       DynamicRouter.setLocalLlmConfig(currentConfig.localLLM || null);
@@ -1079,6 +1118,61 @@ function setupIpcHandlers() {
   });
 
   // Custom Recipe Management IPC Handlers
+  ipcMain.handle('recipes:local-presets', () => readLocalRecipePresets(globalRecipeManager.getRecipesDirectory()));
+  ipcMain.handle('recipes:catalog', async (_, refresh) => {
+    const workspace = globalRecipeManager.getDevelopmentRecipeSnapshot();
+    if (workspace) {
+      const entries = JSON.parse(await fs.promises.readFile(path.join(workspace, 'catalog.json'), 'utf8'));
+      return { source: 'workspace', checkedAt: 0, recipes: entries.map((entry: { repository: string }) => ({
+        ...catalogIdentity(entry.repository), ...entry,
+      })) };
+    }
+    const snapshot = await loadRecipeCatalog(app.getPath('userData'), refresh === true);
+    const directory = globalRecipeManager.getRecipesDirectory();
+    const configured = new Set(Object.keys(currentConfig.cli?.services || {}));
+    for (const service of Object.values(ServiceManifestManager.getManifest().services)) {
+      if (service.recipeRepository || (service.providerType === 'cli' && service.enabled)) configured.add(service.id);
+    }
+    for (const workspace of currentConfig.cli?.workspaces || []) {
+      for (const id of Object.keys(workspace.grants)) configured.add(id);
+    }
+    for (const [id, account] of Object.entries(AccountRegistryManager.getAll())) {
+      if (account.accounts.length) configured.add(id);
+    }
+    const { main, co } = DynamicRouter.getRouteMatrix();
+    for (const route of [...Object.values(main), ...Object.values(co)]) {
+      configured.add(route.defaultService);
+      for (const fallback of route.fallbackChain) configured.add(fallback);
+    }
+    const local = currentConfig.localLLM;
+    const localRecipe = local && (local.enabled || local.selectedModel) ? local.preset + '-local.api' : undefined;
+    const recipes = await Promise.all(snapshot.recipes.map(async recipe => {
+      const installed = await installedRecipeMetadata(directory, recipe.repository, recipe.release);
+      return {
+        ...recipe, installedVersion: installed?.installedVersion,
+        title: recipe.title ?? installed?.title, iconName: recipe.iconName ?? installed?.iconName,
+        configured: configured.has(runtimeProviderId(recipe.repository)) || recipe.repository === localRecipe,
+      };
+    }));
+    return { ...snapshot, recipes };
+  });
+  ipcMain.handle('recipes:download-official', async (_, repository: string) => {
+    if (globalRecipeManager.getDevelopmentRecipeSnapshot()) throw new Error('Development uses workspace recipes.');
+    const snapshot = await loadRecipeCatalog(app.getPath('userData'), false);
+    const recipe = snapshot.recipes.find(entry => entry.repository === repository);
+    if (!recipe) throw new Error('Recipe missing from Support catalog');
+    const directory = globalRecipeManager.getRecipesDirectory();
+    await installOfficialRecipe(directory, recipe, app.getVersion());
+    if (recipe.providerType === 'cli') await refreshInstalledCliRecipes();
+    if (recipe.providerType === 'webview') {
+      globalRecipeManager.loadOfficialWebviews();
+      globalRecipeManager.initializeAllCustomRecipes();
+    }
+    if (recipe.providerType === 'api' && !recipe.local) {
+      ServiceManifestManager.activateCloudRecipe(await readCloudRecipe(directory, repository));
+    }
+  });
+
   ipcMain.handle('recipes:get-all', () => {
     return globalRecipeManager.getCustomRecipes();
   });
@@ -1089,7 +1183,7 @@ function setupIpcHandlers() {
       if (!win.isDestroyed()) {
         win.webContents.send('recipe:installed', result);
         win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
-        win.webContents.send('services-manifest-updated', ServiceManifestManager.getManifest());
+        win.webContents.send('services-manifest-updated', publicManifest(ServiceManifestManager.getManifest()));
         win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
         win.webContents.send('route-matrix-updated', DynamicRouter.getRouteMatrix());
         win.webContents.send('mode-routes-updated', DynamicRouter.getAllRouteConfigs());
@@ -1105,7 +1199,7 @@ function setupIpcHandlers() {
         if (!win.isDestroyed()) {
           win.webContents.send('recipe:deleted', { id: recipeId });
           win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
-          win.webContents.send('services-manifest-updated', ServiceManifestManager.getManifest());
+          win.webContents.send('services-manifest-updated', publicManifest(ServiceManifestManager.getManifest()));
           win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
           win.webContents.send('route-matrix-updated', DynamicRouter.getRouteMatrix());
           win.webContents.send('mode-routes-updated', DynamicRouter.getAllRouteConfigs());
@@ -1256,7 +1350,7 @@ function setupIpcHandlers() {
     const manifest = ServiceManifestManager.setServiceEnabled(providerId, serviceEnabled);
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', manifest);
+      win.webContents.send('services-manifest-updated', publicManifest(manifest));
     }
     if (serviceEnabled && isCliProvider(providerId)) {
       void globalCliRuntime.testEnabledConnections([providerId]);
@@ -1282,6 +1376,10 @@ function setupIpcHandlers() {
       const selected = result.filePaths[0];
       globalAssetManager.setAssetsDirectory(selected);
       globalRecipeManager.setStorageDirectory(selected);
+      await refreshInstalledCliRecipes();
+      await refreshInstalledCloudRecipes();
+      globalRecipeManager.loadOfficialWebviews();
+      globalRecipeManager.initializeAllCustomRecipes();
       currentConfig.assetsDir = selected;
       savePersistedConfig(currentConfig);
       return selected;
@@ -1522,7 +1620,7 @@ function setupIpcHandlers() {
 
   // Developer-Level AI Services Manifest & Conflict Handlers
   ipcMain.handle('services:get-manifest', () => {
-    return ServiceManifestManager.getManifest();
+    return publicManifest(ServiceManifestManager.getManifest());
   });
 
   ipcMain.handle('services:toggle-experimental', async (_, { serviceId, enabled }: { serviceId: ProviderId; enabled: boolean }) => {
@@ -1533,11 +1631,11 @@ function setupIpcHandlers() {
     await globalSessionManager.refreshProviderStatus(serviceId);
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', updated);
+      win.webContents.send('services-manifest-updated', publicManifest(updated));
       win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
       win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
     }
-    return updated;
+    return publicManifest(updated);
   });
 
   ipcMain.handle('services:update-manifest', async (_, { serviceId, updates }: { serviceId: ProviderId; updates: any }) => {
@@ -1546,9 +1644,9 @@ function setupIpcHandlers() {
     if (updates?.enabled === false) globalSessionManager.endTemporaryConversations(serviceId);
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', updated);
+      win.webContents.send('services-manifest-updated', publicManifest(updated));
     }
-    return updated;
+    return publicManifest(updated);
   });
 
   ipcMain.handle('services:get-conflicts', () => {
@@ -1559,18 +1657,18 @@ function setupIpcHandlers() {
     const updated = ServiceManifestManager.addCustomApiProvider(entry);
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', updated);
+      win.webContents.send('services-manifest-updated', publicManifest(updated));
     }
-    return updated;
+    return publicManifest(updated);
   });
 
   ipcMain.handle('services:update-api-provider', (_, { serviceId, entry }: { serviceId: ProviderId; entry: any }) => {
     const updated = ServiceManifestManager.updateCustomApiProvider(serviceId, entry);
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', updated);
+      win.webContents.send('services-manifest-updated', publicManifest(updated));
     }
-    return updated;
+    return publicManifest(updated);
   });
 
   ipcMain.handle('services:delete-provider', async (_, serviceId: ProviderId) => {
@@ -1600,22 +1698,22 @@ function setupIpcHandlers() {
     // 6. Broadcast all updates to windows
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', updated);
+      win.webContents.send('services-manifest-updated', publicManifest(updated));
       win.webContents.send('provider-status-updated', globalSessionManager.getAllStatuses());
       win.webContents.send('models-updated', ModelRegistryManager.getRegistry());
       win.webContents.send('route-matrix-updated', DynamicRouter.getRouteMatrix());
       win.webContents.send('mode-routes-updated', DynamicRouter.getAllRouteConfigs());
     }
-    return updated;
+    return publicManifest(updated);
   });
 
   ipcMain.handle('services:update-title', (_, { serviceId, title }: { serviceId: ProviderId; title: string }) => {
     const updated = ServiceManifestManager.updateServiceTitle(serviceId, title);
     const win = globalWindowManager.getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.webContents.send('services-manifest-updated', updated);
+      win.webContents.send('services-manifest-updated', publicManifest(updated));
     }
-    return updated;
+    return publicManifest(updated);
   });
 
   // Multi-Account Profile Registry Handlers
@@ -1690,6 +1788,31 @@ function setupIpcHandlers() {
   });
 }
 
+async function refreshInstalledCloudRecipes() {
+  const recipesDirectory = globalRecipeManager.getRecipesDirectory();
+  const active = new Set<string>();
+  for (const repository of await installedCloudRepositories(recipesDirectory)) {
+    try {
+      ServiceManifestManager.activateCloudRecipe(await readCloudRecipe(recipesDirectory, repository));
+      active.add(repository);
+    } catch (error) {
+      console.warn('[Recipes] Could not activate', repository, error instanceof Error ? error.message : error);
+    }
+  }
+  ServiceManifestManager.setInstalledCloudRecipes(active);
+}
+
+async function refreshInstalledCliRecipes() {
+  const installed = await installedCliAdapters(globalRecipeManager.getRecipesDirectory());
+  const ids = [...installed.keys()];
+  const services = ServiceManifestManager.getManifest().services;
+  for (const [id, iconName] of installed) {
+    if (services[id]) services[id].iconName = iconName;
+  }
+  globalCliRuntime.setInstalledAdapters(ids);
+  ServiceManifestManager.setRecipeAvailability(CLI_IDS, ids);
+}
+
 let nativeModelRefreshTimer: ReturnType<typeof setInterval> | undefined;
 const networkModelRefreshes = new Map<ProviderId, Promise<void>>();
 
@@ -1704,13 +1827,14 @@ function refreshNonWebModels(id: ProviderId, force = false): Promise<unknown> {
   if (!baseUrl) return Promise.resolve();
   const pending = networkModelRefreshes.get(id);
   if (pending) return pending;
-  const apiKey = service?.apiKey;
-  const task = LocalLlmClient.fetchModels(baseUrl, local?.preset || 'custom', apiKey)
+  const apiKey = providerApiKey(service);
+  if (service?.recipeRepository && !apiKey) return Promise.resolve();
+  const task = LocalLlmClient.fetchModels(baseUrl, local?.preset || 'custom', apiKey, !!service?.recipeRepository)
     .then(models => {
       if (!models.length || !ServiceManifestManager.isServiceEnabled(id)) return;
       const active = ServiceManifestManager.getManifest().services[id];
       if (local ? currentConfig.localLLM !== local : active !== service || active?.baseUrl !== baseUrl ||
-          active?.apiKey !== apiKey) return;
+          providerApiKey(active) !== apiKey) return;
       const catalog = [...new Set(models.filter(model => typeof model === 'string' && model.trim() && model.length <= 200))]
         .slice(0, 200).map(model => ({ id: model, displayName: model }));
       if (catalog.length) ModelRegistryManager.mergeDiscoveredModels(id, catalog);

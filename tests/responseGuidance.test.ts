@@ -177,7 +177,7 @@ it.each([
   expect(completion).not.toHaveBeenCalled();
 });
 
-it('rejects reserved Audio intent before selecting or invoking a provider', async () => {
+it('reports missing speech support without sending narration to a text provider', async () => {
   const result = await server.orchestratePrompt(
     'Generate a voiceover narration for this trailer',
     'general',
@@ -192,9 +192,9 @@ it('rejects reserved Audio intent before selecting or invoking a provider', asyn
     { profile: 'plain', sessionId: 'reserved-audio-client' },
   );
   expect(result.isError).toBe(true);
-  expect(result.content[0].text).toContain('Audio providers are not available yet');
-  expect(result.metadata).toMatchObject({ mode: 'audio', intent: 'audio', directive: 'audio_provider_unavailable' });
-  expect(DynamicRouter.getCandidateChain).not.toHaveBeenCalled();
+  expect(result.content[0].text).toContain('Install and configure an API recipe with speech generation');
+  expect(result.structuredContent).toMatchObject({ mode: 'audio', status: 'failed' });
+  expect(DynamicRouter.getCandidateChain).toHaveBeenCalled();
   expect(adapter.executePrompt).not.toHaveBeenCalled();
 });
 

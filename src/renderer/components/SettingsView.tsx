@@ -1,3 +1,4 @@
+import { RecipeCatalog } from './RecipeCatalog.js';
 import { PopoverSelect } from './PopoverSelect.js';
 import { BUILTIN_PROVIDER_IDS, isBuiltinProvider } from '../../shared/providers.js';
 import { CliServicesSettings, setCachedCliState } from './CliServicesSettings.js';
@@ -81,6 +82,7 @@ import { DeleteProviderModal } from './DeleteProviderModal.js';
 import { CLI_IDS, isCliProvider, type CliProviderId } from '../../shared/cli.js';
 
 interface SettingsViewProps {
+  onOpenLocal?: () => void;
   initialTab?: SettingsTab;
   initialProvider?: ProviderId;
   config: TransgenticConfig;
@@ -136,6 +138,7 @@ const loadProviderUiState = (): { category?: ProviderCategory; selections?: Part
 };
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  onOpenLocal,
   initialTab = 'general',
   initialProvider,
   config,
@@ -305,6 +308,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [auditingProvider, setAuditingProvider] = useState<ProviderId | null>(null);
   const [healingProvider, setHealingProvider] = useState<ProviderId | null>(null);
   const [healingStatusMsg, setHealingStatusMsg] = useState<string | null>(null);
+
+  const openApiEditor = (service: ServicesManifest['services'][string]) => {
+    soundFx.playClick();
+    setProviderCategory('api');
+    setSelectedProvider(service.id);
+    setSelectedProviders(previous => ({ ...previous, api: service.id }));
+    setEditingApiId(service.id);
+    setApiFormName(service.name);
+    setApiFormBaseUrl(service.baseUrl || '');
+    setApiFormApiKey('');
+    setApiFormModel(service.defaultModelId || '');
+    setApiFormAttachmentKinds([...(service.attachmentKinds || [])]);
+    setApiFormError(null);
+    setShowApiForm(true);
+    setMoreProvidersTab('api');
+    setShowExperimentalPage(true);
+    requestAnimationFrame(() => document.getElementById('api-provider-form')?.scrollIntoView({ block: 'start' }));
+  };
+
+  const recipeEndpoint = editingApiId ? servicesManifest?.services[editingApiId]?.recipeDefaultBaseUrl : undefined;
 
   const handleSaveApiProvider = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -756,6 +779,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         image: true,
         video: true,
         music: true,
+        audio: true,
       };
       const updatedModes = {
         ...currentModes,
@@ -1122,7 +1146,7 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                 <label className="text-[10px] font-mono uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                   <span>Active Double Agent Modes:</span>
                   <span className="text-[9px] text-amber-400 font-bold uppercase">
-                    {Object.values(config.doubleAgent?.modes || { general: true, coding: true, image: true, video: true, music: true }).filter(Boolean).length}/5 Enabled
+                    {Object.values(config.doubleAgent?.modes || { general: true, coding: true, image: true, video: true, music: true, audio: true }).filter(Boolean).length}/6 Enabled
                   </span>
                 </label>
               </div>
@@ -1404,7 +1428,7 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                 <label className="text-[10px] font-mono uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                   <span>Active Recall Modes:</span>
                   <span className="text-[9px] text-purple-400 font-bold uppercase">
-                    {Object.values(config.recall?.modes || { general: true, coding: true, image: true, video: true, music: true }).filter(Boolean).length}/5 Enabled
+                    {Object.values(config.recall?.modes || { general: true, coding: true, image: true, video: true, music: true, audio: true }).filter(Boolean).length}/6 Enabled
                   </span>
                 </label>
                 <span className="text-[9px] text-slate-500 font-sans">
@@ -2667,15 +2691,19 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
       {/* 2. MODELS & PROVIDERS REGISTRY TAB */}
       {activeTab === 'models' && (
         <div key="models" className="space-y-4 provider-panel-enter">
+          <RecipeCatalog allowRestore onOpenLocal={onOpenLocal} onOpenApi={repository => {
+            const service = Object.values(servicesManifest?.services || {}).find(entry => entry.recipeRepository === repository);
+            if (service) openApiEditor(service);
+          }} />
           {/* Provider family and selected provider */}
           {(() => {
             const allServices = servicesManifest?.services || {};
             const webviewProviders: ProviderId[] = Array.from(new Set([
-              ...BUILTIN_PROVIDER_IDS,
+              ...BUILTIN_PROVIDER_IDS.filter(id => allServices[id]?.recipeInstalled !== false && !allServices[id]?.hidden),
               ...Object.values(allServices).filter(s => !s.hidden && (s.providerType === 'webview' || s.id.startsWith('webview_') || s.id.startsWith('custom_'))).map(s => s.id),
             ]));
             const apiProviders = Object.values(allServices).filter(s => !s.hidden && (s.providerType === 'api' || s.id.startsWith('api_'))).map(s => s.id as ProviderId);
-            const categoryProviders: Record<ProviderCategory, ProviderId[]> = { webview: webviewProviders, api: apiProviders, cli: [...CLI_IDS] };
+            const categoryProviders: Record<ProviderCategory, ProviderId[]> = { webview: webviewProviders, api: apiProviders, cli: CLI_IDS.filter(id => allServices[id]?.recipeInstalled) };
             const activeTabsProviders = categoryProviders[providerCategory];
             const switchCategory = (category: ProviderCategory) => {
               soundFx.playClick();
@@ -2820,7 +2848,7 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
 
                     {/* Add / Edit Form Card */}
                     {showApiForm && (
-                      <form onSubmit={handleSaveApiProvider} className="p-4 rounded-xl bg-black/40 border border-cyan-500/30 space-y-3.5 animate-in fade-in duration-150">
+                      <form id="api-provider-form" onSubmit={handleSaveApiProvider} className="p-4 rounded-xl bg-black/40 border border-cyan-500/30 space-y-3.5 animate-in fade-in duration-150">
                         <div className="flex items-center justify-between pb-2 border-b border-white/5">
                           <div className="flex items-center gap-2">
                             <div className="p-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 shadow-[0_0_10px_rgba(6,182,212,0.15)]">
@@ -2843,6 +2871,9 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                           </button>
                         </div>
 
+                        {editingApiId && servicesManifest?.services[editingApiId]?.recipeSetupInstructions && (
+                          <p className="text-xs text-slate-300">{servicesManifest.services[editingApiId].recipeSetupInstructions}</p>
+                        )}
                         {apiFormError && (
                           <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] flex items-center gap-2">
                             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -2884,13 +2915,19 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                             onChange={(e) => setApiFormBaseUrl(e.target.value)}
                             className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200 focus:border-cyan-500/50 focus:outline-none"
                           />
+                          {recipeEndpoint && recipeEndpoint !== apiFormBaseUrl && (
+                            <button type="button" className="text-left text-[10px] text-cyan-300"
+                              onClick={() => setApiFormBaseUrl(recipeEndpoint)}>
+                              Use recipe endpoint · {recipeEndpoint}
+                            </button>
+                          )}
                         </div>
 
                         <div className="space-y-1">
-                          <label className="text-[10px] font-mono uppercase text-slate-400">API Key (Optional / Stored in Vault)</label>
+                          <label className="text-[10px] font-mono uppercase text-slate-400">API key</label>
                           <input
                             type="password"
-                            placeholder="sk-..."
+                            placeholder={editingApiId && servicesManifest?.services[editingApiId]?.hasApiKey ? "Saved key · enter a replacement" : "Enter API key"}
                             value={apiFormApiKey}
                             onChange={(e) => setApiFormApiKey(e.target.value)}
                             className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-mono text-slate-200 focus:border-cyan-500/50 focus:outline-none"
@@ -2996,17 +3033,7 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                               <div className="flex items-center gap-2 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    soundFx.playClick();
-                                    setEditingApiId(srv.id);
-                                    setApiFormName(srv.name);
-                                    setApiFormBaseUrl(srv.baseUrl || '');
-                                    setApiFormApiKey(srv.apiKey || '');
-                                    setApiFormModel(srv.defaultModelId || '');
-                                    setApiFormAttachmentKinds([...(srv.attachmentKinds || [])]);
-                                    setApiFormError(null);
-                                    setShowApiForm(true);
-                                  }}
+                                  onClick={() => openApiEditor(srv)}
                                   className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 hover:text-cyan-300 transition-colors cursor-pointer"
                                   title="Edit Provider"
                                 >
@@ -3372,7 +3399,7 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                   </div>
                 )}
               </div>
-            ) : providerCategory === 'cli' && isCliProvider(selectedProvider) ? (
+            ) : providerCategory === 'cli' && isCliProvider(selectedProvider) && servicesManifest?.services[selectedProvider]?.recipeInstalled ? (
               <CliServicesSettings manifest={servicesManifest} selectedProvider={selectedProvider as CliProviderId} onToggleService={onToggleService} />
             ) : providerCategory === 'api' ? (
               selectedProvider && servicesManifest?.services?.[selectedProvider] ? (() => {
@@ -3417,19 +3444,7 @@ http_headers = { "Authorization" = "Bearer ${clientToken || 'YOUR_TOKEN'}" }`;
                     <div className="flex items-center justify-end pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          soundFx.playClick();
-                          setEditingApiId(service.id);
-                          setApiFormName(service.name);
-                          setApiFormBaseUrl(service.baseUrl || '');
-                          setApiFormApiKey(service.apiKey || '');
-                          setApiFormModel(service.defaultModelId || '');
-                          setApiFormAttachmentKinds([...(service.attachmentKinds || [])]);
-                          setApiFormError(null);
-                          setShowApiForm(true);
-                          setMoreProvidersTab('api');
-                          setShowExperimentalPage(true);
-                        }}
+                        onClick={() => openApiEditor(service)}
                         className="group inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2 text-xs font-semibold text-cyan-200 shadow-[0_0_12px_rgba(6,182,212,0.12)] transition-all hover:border-cyan-500/50 hover:bg-cyan-500/20 hover:text-white hover:shadow-[0_0_16px_rgba(6,182,212,0.22)] cursor-pointer"
                         title="Edit endpoint URL, API key, or default model"
                       >

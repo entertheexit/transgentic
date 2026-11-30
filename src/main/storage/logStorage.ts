@@ -7,7 +7,7 @@ import { requestLogCategory as logCategory } from '../../shared/logCategory.js';
 export { logCategory };
 
 export function migratePersistedLog(log: McpRequestLog): McpRequestLog {
-  const legacyMode = log.modeSchemaVersion !== MODE_SCHEMA_VERSION && log.mode === 'audio' ? 'music' : log.mode;
+  const legacyMode = (log.modeSchemaVersion ?? 1) < 2 && log.mode === 'audio' ? 'music' : log.mode;
   let mediaPath = log.mediaPath;
   if (mediaPath?.includes(`${path.sep}Library${path.sep}Audios${path.sep}`)) {
     const migratedPath = mediaPath.replace(`${path.sep}Library${path.sep}Audios${path.sep}`, `${path.sep}Library${path.sep}Music${path.sep}`);

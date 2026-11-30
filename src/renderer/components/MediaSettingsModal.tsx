@@ -29,7 +29,7 @@ function incompatible(c: MediaCapability, values: MediaSettings) {
   return Object.entries(values).filter(([key, value]) => !c.settings.some(s => s.key === key && s.options.some(o => o.value === value))).map(([key, value]) => `${key}=${String(value)}`);
 }
 export async function desktopMediaSnapshot(mode: TaskMode): Promise<MediaPreferences | undefined> {
-  if (!['image', 'video', 'music'].includes(mode)) return undefined;
+  if (!['image', 'video', 'music', 'audio'].includes(mode)) return undefined;
   const choices = structuredClone(readChoices());
   const capabilities = await window.transgenticApi.getMediaConfiguration(mode);
   const preferences = preferencesFromChoices(capabilities, choices);

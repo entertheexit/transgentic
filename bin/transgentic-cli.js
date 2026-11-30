@@ -10,21 +10,13 @@ function resolveAuthToken(flagToken) {
   if (flagToken) return flagToken;
   if (process.env.TRANSGENTIC_TOKEN) return process.env.TRANSGENTIC_TOKEN;
 
-  // Check current working directory
-  const localConfig = path.join(process.cwd(), 'client_auth.json');
-  try {
-    if (fs.existsSync(localConfig)) {
-      const data = JSON.parse(fs.readFileSync(localConfig, 'utf-8'));
-      if (data && data.masterToken) return data.masterToken;
-    }
-  } catch {}
-
-  // Check user OS app data directory
+  // Prefer the installed app's credential to a checkout's development token.
   const homeDir = os.homedir();
   const candidates = [
     path.join(homeDir, 'Library', 'Application Support', 'transgentic', 'client_auth.json'),
     path.join(homeDir, 'AppData', 'Roaming', 'transgentic', 'client_auth.json'),
     path.join(homeDir, '.config', 'transgentic', 'client_auth.json'),
+    path.join(process.cwd(), 'client_auth.json'),
   ];
   for (const c of candidates) {
     try {
@@ -200,11 +192,13 @@ async function executeDirectCommand() {
           const parsed = JSON.parse(respBody);
           if (isJson) {
             process.stdout.write(JSON.stringify(parsed, null, 2) + '\n');
-            process.exit(0);
+            process.exitCode = parsed.error || parsed.result?.isError ? 1 : 0;
+            return;
           }
           if (parsed.error) {
             process.stderr.write(`[Transgentic Error] ${parsed.error.message || JSON.stringify(parsed.error)}\n`);
-            process.exit(1);
+            process.exitCode = 1;
+            return;
           }
           const result = parsed.result;
           if (result && Array.isArray(result.content)) {
@@ -216,10 +210,10 @@ async function executeDirectCommand() {
           } else {
             process.stdout.write(JSON.stringify(result, null, 2) + '\n');
           }
-          process.exit(0);
+          process.exitCode = result?.isError ? 1 : 0;
         } catch (err) {
           process.stderr.write(`[Transgentic CLI] Failed to parse response: ${err.message}\nRaw: ${respBody}\n`);
-          process.exit(1);
+          process.exitCode = 1;
         }
       });
     }
@@ -227,7 +221,7 @@ async function executeDirectCommand() {
 
   req.on('error', (err) => {
     process.stderr.write(`[Transgentic CLI Error] Connection to daemon failed on ${baseUrl}: ${err.message}\nIs Transgentic running?\n`);
-    process.exit(1);
+    process.exitCode = 1;
   });
 
   req.write(payload);

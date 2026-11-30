@@ -92,18 +92,20 @@ Open the desktop package and follow its installation or launch steps. The deskto
 
 **For web providers:** download and extract the Chrome extension ZIP from the same release as your desktop build. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the extracted directory containing `manifest.json`. The extension is not needed for local-model-only use.
 
-The current source includes Meta AI as a built-in WebView provider (`meta`), alongside ChatGPT, Claude, Gemini, and Grok. Meta AI requires a signed-in session synced with a compatible Transgentic Sync extension. Use `ask_meta`, the `/meta/mcp` or `/meta/sse` endpoints, `transgentic/provider/meta` for text completions, or `provider: "meta"` for media jobs. See the [Meta AI recipe](docs/RECIPES.md#meta-ai-built-in-recipe) for supported media and attachment limits. The release links above describe the published version; check its release notes for included providers.
+The current source offers Meta AI as a downloadable WebView recipe (`meta.webview`), alongside ChatGPT, Claude, Gemini, and Grok. Meta AI requires a signed-in session synced with a compatible Transgentic Sync extension. Use `ask_meta`, the `/meta/mcp` or `/meta/sse` endpoints, `transgentic/provider/meta` for text completions, or `provider: "meta"` for media jobs. See the [Meta AI recipe](docs/RECIPES.md#meta-ai-built-in-recipe) for supported media and attachment limits. The release links above describe the published version; check its release notes for included providers.
 
 Downloads are supplied under [LICENSE](LICENSE). For source changes, custom builds, or contributor testing, use the separate [custom development and build guide](docs/DEVELOPMENT.md#source-setup).
 
 ### 2. Configure a provider
 
+In builds with the recipe catalog, choose **Download** in the first-launch picker or under **Support recipes** in Settings. The five recommended WebViews are optional. **Refresh** checks for releases and **Update** installs a newer version. See the [Support provider repository map](docs/RECIPES.md#support-provider-repositories).
+
 | Provider type | Configure it |
 | :--- | :--- |
 | **Webview** | Install Transgentic Sync, sign in to an account whose intended use and automation are permitted, then synchronize the active provider session. |
-| **API** | Open **Settings → Providers → API → Manage**, add an OpenAI-compatible endpoint and credential, then enable the provider. |
+| **API** | Open **Settings → Providers → API → Manage**, configure the downloaded API provider with its credential and model ID, or add a custom OpenAI-compatible endpoint. |
 | **CLI** | Install and sign in to a supported native CLI, then open **Settings → Providers → CLI**, check its installation, test its connection, and enable it. |
-| **Local LLM** | Start Ollama, LM Studio, or a compatible server; enable Local LLM, set its URL, fetch its model list, and select a model. |
+| **Local LLM** | Download the Ollama or LM Studio preset in the Local LLM modal and start the corresponding server. Enable Local LLM, check its URL, fetch models, and select one. A custom server URL is also supported. |
 
 Chrome does not need to remain open after synchronization, but a provider can later require login or verification. Treat imported session data as sensitive account access.
 
@@ -381,7 +383,7 @@ Model responses include `content` and structured fields such as `status`, `answe
 | [MCP tools and application integration](docs/MCP_TOOLS.md) | Tool arguments, task modes, multi-turn examples, command-line requests |
 | [MCP responses and caller profiles](docs/MCP_RESPONSES.md) | Agentic/plain responses, conversation isolation, outcomes, cancellation, progress |
 | [Settings and routing](docs/CONFIGURATION.md) | Balanced Mode, Double Agent, Recall, local models, fallbacks, media, updates |
-| [Custom webview recipes](docs/RECIPES.md) | Recipe fields, JSON examples, installation, consent, storage, selector repair |
+| [Create your first provider recipe](docs/RECIPES.md#create-your-first-provider-recipe) | Author and verify WebView, CLI, cloud API, and local API recipes, or use the project’s agent skill |
 | [Architecture and data handling](docs/ARCHITECTURE.md) | Request flow, session lifecycle, credential masking, storage boundaries |
 | [Development and builds](docs/DEVELOPMENT.md) | Source setup with npm or Yarn Classic, isolated tests, desktop packaging |
 | [Weekly provider health check](docs/PROVIDER_HEALTH_CHECK.md) | Repeatable model, mode, Temporary Chat, CLI, transport, and recipe verification |

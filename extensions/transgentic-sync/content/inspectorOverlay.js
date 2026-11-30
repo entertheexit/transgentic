@@ -1531,12 +1531,16 @@
                 btnSaveSync.disabled = false;
                 btnSaveSync.textContent = 'Sync to Transgentic';
               } else {
-                doDirectFetch();
+                showToast('Extension unavailable. Reload the extension and reopen the inspector.', true);
+                btnSaveSync.disabled = false;
+                btnSaveSync.textContent = 'Sync to Transgentic';
               }
             }
           );
         } catch {
-          doDirectFetch();
+          showToast('Extension unavailable. Reload the extension and reopen the inspector.', true);
+          btnSaveSync.disabled = false;
+          btnSaveSync.textContent = 'Sync to Transgentic';
         }
       } else {
         doDirectFetch();
