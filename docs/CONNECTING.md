@@ -41,7 +41,7 @@ Built-in web adapters cover ChatGPT, Claude, Gemini, Grok, and Meta AI. Custom s
 
 Use only sessions you are authorized to use, and confirm that the intended automation complies with the provider's terms and permissions. Account access alone is not permission to automate.
 
-Download the **[Transgentic Sync Chrome extension ZIP](https://github.com/entertheexit/transgentic/releases/download/v2.4.4/transgentic-sync-v1.2.1.zip)** alongside the **[desktop release](https://github.com/entertheexit/transgentic/releases/latest)**. Use the same release version for both; for an older desktop, find its matching extension in the [release history](https://github.com/entertheexit/transgentic/releases). Extract the ZIP before installation. In Chrome:
+Download the **[Transgentic Sync v1.2.2 ZIP](https://github.com/entertheexit/transgentic/releases/download/v2.5.0/transgentic-sync-v1.2.2.zip)** alongside **[desktop v2.5.0](https://github.com/entertheexit/transgentic/releases/tag/v2.5.0)**. For another desktop version, download its companion extension from the same entry in the [release history](https://github.com/entertheexit/transgentic/releases). Extract the ZIP before installation. In Chrome:
 
 1. Open `chrome://extensions`.
 2. Enable **Developer mode** and choose **Load unpacked**.
