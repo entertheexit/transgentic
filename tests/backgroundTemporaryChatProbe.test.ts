@@ -4,6 +4,8 @@ import { SessionManager } from '../src/main/webviews/sessionManager.js';
 import { inspectTemporaryChatInBackground } from '../src/main/webviews/temporaryChatProbe.js';
 import { BUILTIN_RECIPES } from '../src/shared/types/recipe.js';
 import { ModelScraperEngine } from '../src/main/registry/modelScrapers.js';
+import { ModelRegistryManager } from '../src/main/registry/modelRegistry.js';
+import { ServiceManifestManager } from '../src/main/registry/serviceManifest.js';
 import { AccountRegistryManager } from '../src/main/registry/accountRegistry.js';
 
 function deferred<T>() {
@@ -75,6 +77,31 @@ describe('Explicit provider recheck ownership', () => {
     vi.spyOn(CustomRecipeAdapter.prototype, 'inspectTemporaryChatAvailability').mockResolvedValue({ availability: 'available' });
     return { manager, create, setAccount: (value: any) => { account = value; } };
   }
+
+  it('keeps recently inspected levels across partial refreshes only for the same account', async () => {
+    const { manager, create, setAccount } = setup();
+    create.mockImplementation(() => hiddenWindow());
+    vi.spyOn(ServiceManifestManager, 'isServiceEnabled').mockReturnValue(true);
+    vi.spyOn(CustomRecipeAdapter.prototype, 'waitForAuthStatus').mockResolvedValue(true);
+    const merge = vi.spyOn(ModelRegistryManager, 'mergeDiscoveredModels').mockReturnValue({});
+    let selected = 'hydrogen';
+    vi.spyOn(ModelScraperEngine, 'discoverModels').mockImplementation(async () =>
+      ['hydrogen', 'neon'].map(id => ({ id, displayName: id, selected: selected === id })));
+    const read = vi.spyOn(ModelScraperEngine, 'readEfforts').mockResolvedValue({ low: 'Low', high: 'High' });
+    const refresh = async () => {
+      await manager.refreshModels('gemini', true);
+      return merge.mock.calls.at(-1)?.[1].map(model => model.id);
+    };
+    expect(await refresh()).toContain('transgentic/effort/hydrogen/high');
+    selected = 'neon';
+    expect(await refresh()).toEqual(expect.arrayContaining([
+      'transgentic/effort/hydrogen/high', 'transgentic/effort/neon/high',
+    ]));
+    read.mockResolvedValue({ low: 'Low' });
+    expect(await refresh()).not.toContain('transgentic/effort/neon/high');
+    setAccount({ id: 'b', partitionKey: 'persist:account-b' });
+    expect(await refresh()).not.toContain('transgentic/effort/hydrogen/high');
+  });
 
   it('deduplicates checks and keeps their account-bound result across routine refreshes', async () => {
     const load = deferred<void>();

@@ -118,7 +118,7 @@ export class ModelScraperEngine {
         return (label?.textContent || item.getAttribute('aria-label') ||
           item.firstElementChild?.textContent || item.textContent || '').trim().split('\\n')[0].trim();
       };
-      const disabled = item => item.matches('[aria-disabled="true"], [disabled], [data-disabled], [data-mode-id^="upsell_"]') ||
+      const disabled = item => item.matches('[aria-disabled="true"], [disabled], [data-disabled]:not([data-disabled="false"]), [data-mode-id^="upsell_"]') ||
         Boolean(config.disabledText && (item.getAttribute('aria-label') + ' ' + item.textContent).toLowerCase().includes(config.disabledText.toLowerCase()));
       const isSelected = item => item.getAttribute('aria-checked') === 'true' ||
         item.getAttribute('aria-selected') === 'true' || item.getAttribute('data-state') === 'checked' ||
@@ -489,20 +489,36 @@ export class ModelScraperEngine {
         const options = Array.from(menu.querySelectorAll(spec.item)).filter(item => visible(item) && !disabled(item));
         const result = {};
         const current = [];
+        let requested;
         for (const [id, label] of Object.entries(spec.labels)) {
           const matches = options.filter(item => [item.getAttribute('aria-label'), item.textContent,
             ...Array.from(item.querySelectorAll('span, div')).filter(child => !child.children.length).map(child => child.textContent)]
             .some(value => value && new RegExp('^(?:selected )?' + label.replace(/[^a-z ]/gi, '') + '(?:$|[ ,\\\\s])', 'i').test(value.trim())));
           if (matches.length !== 1) continue;
           const item = matches[0];
-          if (!effort) result[id] = label;
-          if (!effort && isSelected(item)) current.push(id);
-          if (effort === id) {
-            if (item.matches('[aria-checked="true"], [aria-selected="true"], [data-state="checked"], .selected') ||
-              /^(Selected\\s)/i.test(item.getAttribute('aria-label') || '')) return { [id]: label };
-            if (!${JSON.stringify(verify)}) item.click();
-            return {};
+          result[id] = label;
+          if (isSelected(item) || item.matches('[aria-checked="true"], [aria-selected="true"], [data-state="checked"], .selected')) {
+            current.push(id);
           }
+          if (effort === id) requested = item;
+        }
+        // Some menus show the current level on the parent instead of checking a child.
+        if (!current.length && spec.submenuInput === 'hover' && spec.submenuLabel) {
+          const prefix = spec.submenuLabel.toLowerCase();
+          const summaries = [sub[0].getAttribute('aria-label'), sub[0].textContent]
+            .map(text => (text || '').trim().toLowerCase())
+            .filter(text => text.startsWith(prefix))
+            .map(text => text.slice(prefix.length).replace(/^[ ,:–-]+/, '').trim());
+          for (const [id, label] of Object.entries(result)) {
+            if (summaries.includes(label.toLowerCase())) current.push(id);
+          }
+        }
+        if (effort) {
+          if (!requested || current.length > 1) return {};
+          if (current[0] === effort) return { [effort]: result[effort] };
+          if (${JSON.stringify(verify)}) return {};
+          requested.click();
+          return { clicked: true };
         }
         return { efforts: result, current: current.length === 1 ? current[0] : undefined };
       })()
@@ -514,7 +530,12 @@ export class ModelScraperEngine {
         type: 'mouseMoved', ...state.hover, buttons: 0,
       });
       await new Promise(resolve => setTimeout(resolve, 250));
-      return inspect(select, verify, true);
+      // A hover submenu may mount after the parent finishes animating.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const opened = await inspect(select, verify, true);
+        if (opened.efforts || (select && opened[select]) || opened.clicked) return opened;
+      }
+      return {};
     };
     const result: Record<string, string> = {};
     try {
@@ -587,9 +608,13 @@ export class ModelScraperEngine {
         if (first.current) onCurrent?.(first.current);
         return first.efforts ?? {};
       }
-      if (first[effort]) return { [effort]: first[effort] };
+      if (first[effort] === config.effort.labels[effort] && first[effort]) return { [effort]: first[effort] };
+      if (first.clicked) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await this.openNativePicker(config, contents);
+      }
       const verified = await inspectEffort(effort, true);
-      return verified[effort] ? verified : {};
+      return verified[effort] && verified[effort] === config.effort.labels[effort] ? verified : {};
     } finally {
       await this.closeNativePicker(config, contents).catch(() => {});
       await contents.executeJavaScript(`(() => {

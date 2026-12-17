@@ -207,6 +207,24 @@ describe('Built-in web model controls', () => {
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 30, y: 30, buttons: 0 });
     expect(submenu.click).not.toHaveBeenCalled();
     expect(selected).toHaveBeenCalledExactlyOnceWith('low');
+
+    low.getAttribute = () => null;
+    submenu.textContent = 'Thinking level\nLow';
+    selected.mockClear();
+    await ModelScraperEngine.readEfforts('gemini', view, undefined, selected);
+    expect(selected).toHaveBeenCalledExactlyOnceWith('low');
+
+    const high = {
+      ...low, textContent: 'High',
+      click: vi.fn(() => {
+        hovered = false;
+        submenu.textContent = 'Thinking level\nHigh';
+      }),
+    };
+    levels.querySelectorAll = () => [low, high];
+    await expect(ModelScraperEngine.selectEffort('gemini', view, 'high')).resolves.toBeUndefined();
+    expect(high.click).toHaveBeenCalledTimes(1);
+    await expect(ModelScraperEngine.selectEffort('gemini', view, 'medium')).rejects.toThrow('not be verified');
   });
 
   it('verifies the active model on a replacement trigger after selecting a choice', async () => {

@@ -633,6 +633,7 @@ export class SessionManager {
         let probeAuthenticated = false;
         let baseModels: Awaited<ReturnType<typeof ModelScraperEngine.discoverModels>> = [];
         const variants: typeof baseModels = [];
+        const inspectedMenus = new Map<string, Record<string, string>>();
         const models = await boundedTemporaryChatProbe(async () => {
           await target.loadURL(adapter.recipe.newChatUrl || adapter.url);
           if (target.isDestroyed()) return [];
@@ -671,6 +672,9 @@ export class SessionManager {
                   ? startingChoices
                   : await ModelScraperEngine.readEfforts(id, target.webContents, undefined,
                       model.id === original?.id ? effort => { originalEffort = effort; } : undefined);
+                if (adapter.recipe.modelSelection.effort.submenu && Object.keys(efforts).length) {
+                  inspectedMenus.set(model.id, efforts);
+                }
                 for (const [effort, label] of Object.entries(efforts)) {
                   variants.push({ id: effortModelId(model.id, effort), displayName: model.displayName + ' ' + label });
                 }
@@ -694,7 +698,24 @@ export class SessionManager {
             (probeAuthenticated || this.statuses.get(id)?.isAuthenticated !== false) &&
             this.sameAvailabilityContext(context, this.availabilityContext(id, adapter))) {
           const confirmed = new Map(models.map(model => [model.id, model]));
-          const observations = this.verifiedModelEfforts.get(id);
+          // A partial probe cannot revoke levels observed on another model.
+          // Replace each successfully inspected menu and expire skipped ones normally.
+          let observations = this.verifiedModelEfforts.get(id);
+          if (inspectedMenus.size) {
+            if (!observations || !this.sameAvailabilityContext(observations.context, context)) {
+              observations = { context, options: new Map() };
+              this.verifiedModelEfforts.set(id, observations);
+            }
+            for (const [key, option] of observations.options) {
+              if (inspectedMenus.has(option.model)) observations.options.delete(key);
+            }
+            for (const [model, levels] of inspectedMenus) {
+              for (const [level, label] of Object.entries(levels)) {
+                const key = effortModelId(model, level);
+                observations.options.set(key, { model, label, verifiedAt: Date.now() });
+              }
+            }
+          }
           if (observations && this.sameAvailabilityContext(observations.context, context)) {
             for (const [variant, observation] of observations.options) {
               if (Date.now() - observation.verifiedAt >= 60 * 60_000) {
