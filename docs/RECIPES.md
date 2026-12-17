@@ -120,7 +120,7 @@ Reload the updated Transgentic Sync extension and restart the rebuilt desktop ap
 
 Image and video generation use prompt-directed configuration and are enabled after successful Electron MCP execution and validated WebP/MP4 downloads. Explicit duration, quality and aspect-ratio settings are not advertised. A single PNG, JPEG or WebP reference image is supported for text requests, image editing and image-to-video. Upload readiness must remain confirmed for eight seconds before typing, because the inline thumbnail can appear before Meta finishes processing it. Prompt insertion preserves inline references, and output extraction distinguishes generated tiles and edited comparison outputs from reference previews. Documents, video-file uploads, multiple references, Temporary Chat and Music are not enabled.
 
-The shared Chrome authentication extension is version 1.2.2. Build its local archive with `npm run build:extension`, or reload `extensions/transgentic-sync` as the existing unpacked extension. Desktop download and installer resources use the matching archive. Published release links remain unchanged until a release is published.
+The shared Chrome authentication extension is version 1.2.3. Build its local archive with `npm run build:extension`, or reload `extensions/transgentic-sync` as the existing unpacked extension. Desktop download and installer resources use the matching archive. Published release links remain unchanged until a release is published.
 
 See [image-to-video verification](reports/meta-ai-image-to-video-2026-11-05.md) and the [Meta AI compatibility report](reports/meta-ai-integration-2026-11-04.md) for the observed browser behavior and remaining runtime checks.
 

@@ -12,9 +12,17 @@ async function hasSignedInGeminiTab(extension, tabId) {
           if (location.origin !== 'https://gemini.google.com') return false;
           const visible = element => element.getClientRects().length > 0 &&
             getComputedStyle(element).visibility === 'visible';
-          return Array.from(document.querySelectorAll(
+          const controls = Array.from(document.querySelectorAll(
             'a[aria-label*="Google Account" i], button[aria-label*="Google Account" i], [data-id="avatar-button"]'
-          )).some(visible);
+          ));
+          if (controls.some(visible)) return true;
+
+          // The sidebar can render a second, unlabeled account link while the
+          // labeled header link stays mounted but hidden. Ignore links in chats.
+          return Array.from(document.querySelectorAll(
+            '.mavatar-footer-row a[href^="https://accounts.google.com/SignOutOptions?"]'
+          )).some(link => visible(link) &&
+            !link.closest('model-response, user-query, [contenteditable]'));
         },
       });
       if (results.some(result => result.result === true)) return true;

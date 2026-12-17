@@ -641,7 +641,7 @@ export class ModelScraperEngine {
           const scrape = () => {
             for (const item of queryAll(document, cfg.item)) {
               if (item.getClientRects && !item.getClientRects().length) continue;
-              if (item.matches?.('[aria-disabled="true"], [disabled], [data-disabled]')) continue;
+              if (item.matches?.('[aria-disabled="true"], [disabled], [data-disabled]:not([data-disabled="false"])')) continue;
               const name = cfg.name ? queryOne(item, cfg.name) : item;
               const label = (name?.innerText || name?.textContent || name?.getAttribute('alt') || '').trim();
               const firstLine = label.split('\\n')[0].trim().toLowerCase();
@@ -718,7 +718,7 @@ export class ModelScraperEngine {
           const pause = () => new Promise(r => setTimeout(r, 250));
           const find = () => Array.from(queryAll(document, cfg.item)).find(item => {
             if (item.getClientRects && !item.getClientRects().length) return false;
-            if (item.matches?.('[aria-disabled="true"], [disabled]')) return false;
+            if (item.matches?.('[aria-disabled="true"], [disabled], [data-disabled]:not([data-disabled="false"])')) return false;
             if (cfg.idAttribute && item.getAttribute(cfg.idAttribute) === targetId) return true;
             const first = cfg.name ? queryOne(item, cfg.name) : item;
             const matchesName = node => [node?.textContent, node?.getAttribute?.('alt')].some(label =>

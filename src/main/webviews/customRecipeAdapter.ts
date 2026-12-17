@@ -1,3 +1,4 @@
+import { watchMediaOverlay } from './mediaOverlay.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { providerQueryScript } from './domQuery.js';
 import { isBuiltinProvider } from '../../shared/providers.js';
@@ -43,6 +44,7 @@ export class CustomRecipeAdapter extends BaseProviderAdapter {
       this.personalizationVerifiedView = null;
     }
     super.setWebContents(webContents);
+    watchMediaOverlay(webContents, this.recipe);
   }
 
   public override detach(): void {

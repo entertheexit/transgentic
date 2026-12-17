@@ -255,6 +255,8 @@ export interface CustomRecipe {
   providerType?: 'webview';
   /** Allow selectors to resolve inside nested open shadow roots. */
   openShadowDom?: boolean;
+  /** Only dismiss a matching overlay containing the specified embedded media. */
+  mediaOverlay?: { container: string; frame: string; close: string; confirmText: string };
   modeSchemaVersion?: 2;
   version: string;
   disclaimer?: string;
@@ -746,6 +748,16 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
     errors.push("viewportWidth must be a positive integer.");
   }
 
+  let mediaOverlay: CustomRecipe['mediaOverlay'];
+  if (raw.mediaOverlay !== undefined) {
+    const { container, frame, close, confirmText } = raw.mediaOverlay ?? {};
+    if ([container, frame, close, confirmText].every(value => typeof value === 'string' && value.trim())) {
+      mediaOverlay = { container, frame, close, confirmText: confirmText.trim() };
+    } else {
+      errors.push('mediaOverlay requires container, frame, close and confirmText.');
+    }
+  }
+
   if (errors.length > 0) {
     return { valid: false, errors };
   }
@@ -798,6 +810,7 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
       ...(raw.selectors.contexts && typeof raw.selectors.contexts === 'object' ? { contexts: raw.selectors.contexts } : {}),
     },
     authStrategy: 'cookie_sync',
+    ...(mediaOverlay ? { mediaOverlay } : {}),
     ...(raw.openShadowDom === true ? { openShadowDom: true } : {}),
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString(),

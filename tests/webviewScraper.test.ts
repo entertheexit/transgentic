@@ -400,6 +400,19 @@ describe('Recipe-driven custom model controls', () => {
     expect(querySelectorAll).toHaveBeenCalledWith('.private-choice');
   });
 
+  it('uses the current account picker without merging another entitlement into live results', async () => {
+    state.recipe.modelSelection = { item: '.choice' };
+    const choice = (textContent: string, disabled: string) => ({
+      textContent,
+      matches: (selector: string) => selector.includes('[data-disabled]') &&
+        (disabled !== 'false' || !selector.includes(':not([data-disabled="false"])')),
+    });
+    const discover = (label: string) => ModelScraperEngine.discoverModels('custom_example' as any,
+      webview({ querySelectorAll: () => [choice(label, 'false'), choice('Locked', 'true')] }), true);
+    expect((await discover('Model A')).map(model => model.id)).toEqual(['model-a']);
+    expect((await discover('Model B')).map(model => model.id)).toEqual(['model-b']);
+  });
+
   it('submits only an exact model match using recipe controls', async () => {
     state.recipe.modelSelection = { item: '.choice', name: '.label', trigger: '.picker' };
     const wrongClick = vi.fn();

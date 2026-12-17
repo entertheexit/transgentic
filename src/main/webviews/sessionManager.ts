@@ -1,3 +1,4 @@
+import { watchMediaOverlay } from './mediaOverlay.js';
 import { effortModelId } from '../../shared/modelEffort.js';
 import { boundedTemporaryChatProbe, inspectTemporaryChatInBackground } from './temporaryChatProbe.js';
 import { isCliProvider } from '../../shared/cli.js';
@@ -628,6 +629,7 @@ export class SessionManager {
       try {
         const target = this.createAvailabilityProbeWindow(context.partition, adapter.recipe.viewportWidth);
         window = target;
+        watchMediaOverlay(target.webContents, adapter.recipe);
         let probeAuthenticated = false;
         let baseModels: Awaited<ReturnType<typeof ModelScraperEngine.discoverModels>> = [];
         const variants: typeof baseModels = [];

@@ -95,3 +95,28 @@ describe('Meta session synchronization boundaries', () => {
     expect(store.meta.accounts[0].partitionKey).toBe('persist:transgentic_meta');
   });
 });
+
+describe('Gemini sidebar account links', () => {
+  it('requires a visible account control outside chat content on the current tab', async () => {
+    const source = readFileSync(new URL('../extensions/transgentic-sync/gemini-session.js', import.meta.url), 'utf8');
+    const href = 'https://accounts.google.com/SignOutOptions?continue=https://gemini.google.com';
+    const header = { href: href + '&hl=en', getClientRects: () => [] };
+    const sidebar = { href, getClientRects: () => [1], closest: vi.fn(() => false) };
+    const check = runInNewContext(source + '\nhasSignedInGeminiTab', {
+      location: { origin: 'https://gemini.google.com' },
+      getComputedStyle: () => ({ visibility: 'visible' }),
+      document: {
+        querySelectorAll: (selector: string) => selector.includes('.mavatar-footer-row') && selector.includes('SignOutOptions') ? [sidebar] : [header],
+      },
+    });
+    const executeScript = vi.fn(async ({ func }) => [{ result: func() }]);
+    const browser = { scripting: { executeScript } };
+    expect(await check(browser, 42)).toBe(true);
+    expect(executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 42 } }));
+    sidebar.closest.mockReturnValue(true);
+    expect(await check(browser, 42)).toBe(false);
+    sidebar.closest.mockReturnValue(false);
+    sidebar.getClientRects = () => [];
+    expect(await check(browser, 42)).toBe(false);
+  });
+});
