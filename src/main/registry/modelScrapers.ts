@@ -1,8 +1,9 @@
+import { isBuiltinProvider } from '../../shared/providers.js';
 import { installedWebviews as BUILTIN_RECIPES } from '../../shared/installedWebviews.js';
 import { providerQueryScript } from '../webviews/domQuery.js';
 import { WebContents } from 'electron';
 import { ProviderId } from '../../shared/types.js';
-import type { CustomRecipe } from '../../shared/types/recipe.js';
+import type { CustomRecipe, RecipeModelSelection } from '../../shared/types/recipe.js';
 
 export class ModelScraperEngine {
   /**
@@ -17,27 +18,9 @@ export class ModelScraperEngine {
       return [];
     }
 
-    switch (providerId) {
-      case 'chatgpt':
-        return this.scrapeBuiltIn('chatgpt', webContents);
-      case 'claude':
-        return this.scrapeBuiltIn('claude', webContents);
-      case 'gemini':
-        return this.scrapeBuiltIn('gemini', webContents);
-      case 'grok':
-        return this.scrapeBuiltIn('grok', webContents);
-      case 'meta':
-        return this.scrapeBuiltIn('meta', webContents);
-      default:
-        if (
-          providerId.startsWith('custom_') ||
-          providerId.startsWith('webview_') ||
-          providerId.startsWith('recipe_')
-        ) {
-          return this.scrapeCustomWebview(providerId, webContents, liveOnly);
-        }
-        return [];
-    }
+    if (isBuiltinProvider(providerId)) return this.scrapeMenu(providerId, webContents);
+    if (this.isCustomWebview(providerId)) return this.scrapeCustomWebview(providerId, webContents, liveOnly);
+    return [];
   }
 
   /**
@@ -52,31 +35,17 @@ export class ModelScraperEngine {
       return false;
     }
 
-    switch (providerId) {
-      case 'chatgpt':
-        return this.switchBuiltIn('chatgpt', targetModelId, webContents);
-      case 'claude':
-        return this.switchBuiltIn('claude', targetModelId, webContents);
-      case 'gemini':
-        return this.switchBuiltIn('gemini', targetModelId, webContents);
-      case 'grok':
-        return this.switchBuiltIn('grok', targetModelId, webContents);
-      case 'meta':
-        return this.switchBuiltIn('meta', targetModelId, webContents);
-      default:
-        if (
-          providerId.startsWith('custom_') ||
-          providerId.startsWith('webview_') ||
-          providerId.startsWith('recipe_')
-        ) {
-          return this.switchCustomWebview(providerId, targetModelId, webContents);
-        }
-        return false;
-    }
+    if (isBuiltinProvider(providerId)) return this.switchMenu(providerId, targetModelId, webContents);
+    if (this.isCustomWebview(providerId)) return this.switchCustomWebview(providerId, targetModelId, webContents);
+    return false;
+  }
+
+  private static isCustomWebview(id: string): boolean {
+    return id.startsWith('custom_') || id.startsWith('webview_') || id.startsWith('recipe_');
   }
 
   /** Discovery and selection use the same picker ownership and recipe locators. */
-  private static pickerScript(config: NonNullable<CustomRecipe['modelSelection']>): string {
+  private static pickerScript(config: RecipeModelSelection): string {
     return `
       const config = ${JSON.stringify(config)};
       const triggerSelector = config.trigger;
@@ -102,6 +71,18 @@ export class ModelScraperEngine {
         const menus = Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).filter(visible);
         return menus.length === 1 ? menus[0] : null;
       };
+      const labelStartsWith = (item, prefix) => (item.getAttribute('aria-label') || item.textContent || '')
+        .trim().toLowerCase().startsWith(prefix.toLowerCase());
+      const effortParents = (menu, spec) => Array.from(menu?.querySelectorAll(spec.submenu) || []).filter(item =>
+        visible(item) && (!spec.submenuLabel || labelStartsWith(item, spec.submenuLabel)));
+      const getEffortMenu = menu => {
+        if (!menu || !config.effort?.submenu) return null;
+        const parents = effortParents(menu, config.effort);
+        if (parents.length !== 1 || disabled(parents[0])) return null;
+        const controlled = parents[0].getAttribute('aria-controls');
+        const owned = controlled && document.getElementById(controlled);
+        return owned && visible(owned) ? owned : null;
+      };
       const namedChoice = item => (config.idAttribute && config.knownChoices &&
         Object.hasOwn(config.knownChoices, item.getAttribute(config.idAttribute)))
         ? config.knownChoices[item.getAttribute(config.idAttribute)] : undefined;
@@ -120,7 +101,8 @@ export class ModelScraperEngine {
       };
       const disabled = item => item.matches('[aria-disabled="true"], [disabled], [data-disabled]:not([data-disabled="false"]), [data-mode-id^="upsell_"]') ||
         Boolean(config.disabledText && (item.getAttribute('aria-label') + ' ' + item.textContent).toLowerCase().includes(config.disabledText.toLowerCase()));
-      const isSelected = item => item.getAttribute('aria-checked') === 'true' ||
+      const isSelected = item => (config.interactions?.selectedSelector && item.matches(config.interactions.selectedSelector)) ||
+        item.getAttribute('aria-checked') === 'true' ||
         item.getAttribute('aria-selected') === 'true' || item.getAttribute('data-state') === 'checked' ||
         item.classList?.contains('selected') ||
         /^selected\\s/i.test(item.getAttribute('aria-label') || '');
@@ -145,7 +127,7 @@ export class ModelScraperEngine {
       const modelListToggles = menu => Array.from(menu?.querySelectorAll(config.submenu) || []).filter(element =>
         visible(element) && !disabled(element));
       const openModelList = async trigger => {
-        if (!config.submenu) return;
+        if (config.interactions?.models || !config.submenu) return;
         for (let attempt = 0; attempt < 10; attempt++) {
           // A two-view picker can retain its toggle on the model list itself.
           // Preserve the model view if it is already open.
@@ -165,13 +147,77 @@ export class ModelScraperEngine {
     `;
   }
 
-  private static async openNativePicker(config: NonNullable<CustomRecipe['modelSelection']>, contents: WebContents): Promise<void> {
+  /** Execute only inside the menu owned by the current picker. Resolve again after every render. */
+  private static async preparePicker(
+    config: RecipeModelSelection,
+    contents: WebContents,
+    phase: 'models' | 'effort',
+  ): Promise<boolean> {
+    await this.openNativePicker(config, contents);
+    const steps = config.interactions?.[phase];
+    if (!steps) return true;
+    const timeout = config.interactions?.stepTimeoutMs ?? 1500;
+    for (const [index, step] of steps.entries()) {
+      const result = await contents.executeJavaScript(`(async () => {
+        ${this.pickerScript(config)}
+        const step = ${JSON.stringify(step)};
+        const trigger = getTrigger();
+        if (!trigger) return false;
+        if (${index === 0} && !pickerIsOpen(trigger) && config.openInput !== 'native') openPicker(trigger);
+        const deadline = Date.now() + ${timeout};
+        do {
+          const owner = getTrigger();
+          const menu = owner && (owner.getAttribute('aria-controls') || owner.getAttribute('aria-expanded') === 'true')
+            ? getMenu(owner) : null;
+          const root = step.scope === 'submenu' ? getEffortMenu(menu) : menu;
+          if (root) {
+            if (step.unlessVisible && Array.from(root.querySelectorAll(step.unlessVisible)).some(visible)) return true;
+            const matches = Array.from(root.querySelectorAll(step.selector)).filter(element =>
+              visible(element) && (!step.labelPrefix || labelStartsWith(element, step.labelPrefix)));
+            if (matches.length && step.action === 'waitFor') return true;
+            if (matches.length === 1 && !disabled(matches[0])) {
+              const target = matches[0];
+              if (step.action === 'click') {
+                if (target.closest('a[href], [contenteditable="true"]') || (target.form && target.type === 'submit')) return false;
+                target.click();
+                return true;
+              }
+              if (step.action === 'hover') {
+                const bounds = target.getBoundingClientRect();
+                const x = Math.round(bounds.left + bounds.width / 2);
+                const y = Math.round(bounds.top + bounds.height / 2);
+                if (target.contains(document.elementFromPoint(x, y))) return { x, y };
+              }
+            }
+          }
+          await new Promise(resolve => setTimeout(resolve, 60));
+        } while (Date.now() < deadline);
+        return false;
+      })()`, true);
+      if (!result) return false;
+      if (result !== true) {
+        await this.dispatchPickerInput(contents, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved', ...result, buttons: 0,
+        });
+        await new Promise(resolve => setTimeout(resolve, config.interactions?.hoverDelayMs ?? 250));
+      }
+    }
+    return true;
+  }
+
+  private static async openNativePicker(config: RecipeModelSelection, contents: WebContents): Promise<void> {
     if (config.openInput !== 'native' || !contents.debugger) return;
     const readTrigger = () => contents.executeJavaScript(`(() => {
       ${this.pickerScript(config)}
       const trigger = getTrigger();
       if (!trigger) return null;
-      if (pickerIsOpen(trigger)) return { open: true };
+      if (pickerIsOpen(trigger)) {
+        const requireChoices = config.interactions?.ready
+          ? config.interactions.ready === 'choices' : config.closeInput === 'toggle';
+        if (!requireChoices) return { open: true };
+        // aria-expanded can change before the new menu replaces the outgoing one.
+        return choices(trigger).length ? { open: true } : { pending: true };
+      }
       const rect = trigger.getBoundingClientRect();
       const x = rect.left + rect.width / 2;
       const y = rect.top + rect.height / 2;
@@ -185,9 +231,16 @@ export class ModelScraperEngine {
       return dismiss[0].contains(document.elementFromPoint(point.x, point.y)) ? point : null;
     })()`, true);
     const deadline = Date.now() + 4500;
+    let pending = 0;
     do {
       const point = await readTrigger();
       if (point?.open) return;
+      if (point?.pending) {
+        if (++pending === 5) await this.closeNativePicker(config, contents);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        continue;
+      }
+      pending = 0;
       if (point) {
         await this.dispatchPickerInput(contents, 'Input.dispatchMouseEvent', {
           ...point, type: 'mouseMoved', buttons: 0,
@@ -204,7 +257,20 @@ export class ModelScraperEngine {
     } while (Date.now() < deadline && !contents.isDestroyed());
   }
 
-  private static async closeNativePicker(config: NonNullable<CustomRecipe['modelSelection']>, contents: WebContents): Promise<void> {
+  private static async waitForPickerTransition(config: RecipeModelSelection, contents: WebContents): Promise<void> {
+    const timeout = config.interactions?.closeTimeoutMs ?? (config.closeInput === 'toggle' ? 600 : 0);
+    if (!timeout) return;
+    await contents.executeJavaScript(`(async () => {
+      ${this.pickerScript(config)}
+      for (let attempt = 0; attempt < ${Math.ceil(timeout / 60)}; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 60));
+        const trigger = getTrigger();
+        if (trigger && !pickerIsOpen(trigger) && !getMenu(trigger)) break;
+      }
+    })()`, true);
+  }
+
+  private static async closeNativePicker(config: RecipeModelSelection, contents: WebContents): Promise<void> {
     if (config.openInput !== 'native' || !contents.debugger) return;
     const open = await contents.executeJavaScript(`(() => {
       ${this.pickerScript(config)}
@@ -226,13 +292,13 @@ export class ModelScraperEngine {
     })()`, true);
   }
 
-  private static async scrapeBuiltIn(
+  private static async scrapeMenu(
     providerId: string, webContents: WebContents
   ): Promise<Array<{ id: string; displayName: string; selected?: boolean; locked?: boolean }>> {
-    const config = await this.getBuiltinPicker(providerId);
+    const config = await this.getPicker(providerId);
     try {
       if (!config) return [];
-      await this.openNativePicker(config, webContents);
+      if (!await this.preparePicker(config, webContents, 'models')) return [];
       const result = await webContents.executeJavaScript(`
         (async function() {
           ${this.pickerScript(config)}
@@ -262,17 +328,17 @@ export class ModelScraperEngine {
     } catch {
       return [];
     } finally {
-      if (config) await this.closeNativePicker(config, webContents).catch(() => {});
+      if (config) await this.finishPicker(config, webContents).catch(() => {});
     }
   }
 
-  private static async switchBuiltIn(
+  private static async switchMenu(
     providerId: string, targetModelId: string, webContents: WebContents
   ): Promise<boolean> {
-    const config = await this.getBuiltinPicker(providerId);
+    const config = await this.getPicker(providerId);
     try {
       if (!config) return false;
-      await this.openNativePicker(config, webContents);
+      if (!await this.preparePicker(config, webContents, 'models')) return false;
       const native = Boolean(config.selectInput && webContents.debugger);
       const run = (phase: 'select' | 'locate' | 'verify', expected?: { id: string; displayName: string }) =>
         webContents.executeJavaScript(`
@@ -285,7 +351,11 @@ export class ModelScraperEngine {
           if (!trigger) return false;
           const matches = () => choices(trigger).filter(choice =>
             choice.id === target || normalize(choice.displayName) === normalize(target));
-          const selected = choice => isSelected(choice.item);
+          const selected = choice => {
+            if (!isSelected(choice.item)) return false;
+            if (!config.interactions?.selectedSelector) return true;
+            return choices(getTrigger() || trigger).filter(candidate => isSelected(candidate.item)).length === 1;
+          };
           const opened = !pickerIsOpen(trigger);
           let pendingNativeClick = false;
           try {
@@ -330,7 +400,7 @@ export class ModelScraperEngine {
               }
               const verified = choices(currentTrigger).filter(candidate => candidate.id === choice.id);
               if (verified.length === 1 && selected(verified[0])) {
-                if (pickerIsOpen(currentTrigger)) closeOpened(currentTrigger);
+                if (!opened && phase !== 'verify' && pickerIsOpen(currentTrigger)) closeOpened(currentTrigger);
                 return true;
               }
               await new Promise(resolve => setTimeout(resolve, 100));
@@ -365,18 +435,22 @@ export class ModelScraperEngine {
       } finally {
         if (attachHere && debuggerApi.isAttached()) debuggerApi.detach();
       }
-      await this.openNativePicker(config, webContents);
+      // Toggle pickers animate out after a selection. Reopening mid-transition
+      // can close the newly mounted menu before its checked item is readable.
+      await this.waitForPickerTransition(config, webContents);
+      if (!await this.preparePicker(config, webContents, 'models')) return false;
       return (await run('verify', position)) === true;
     } catch {
       return false;
     } finally {
-      if (config) await this.closeNativePicker(config, webContents).catch(() => {});
+      if (config) await this.finishPicker(config, webContents).catch(() => {});
     }
   }
 
-  private static async getBuiltinPicker(providerId: string): Promise<CustomRecipe['modelSelection']> {
+  private static async getPicker(providerId: string): Promise<CustomRecipe['modelSelection']> {
     const bundled = (BUILTIN_RECIPES as Record<string, CustomRecipe>)[providerId]?.modelSelection;
     const installed = await this.getCustomRecipe(providerId);
+    if (this.isCustomWebview(providerId)) return installed?.modelSelection;
     return (installed?.id === providerId ? installed.modelSelection : undefined) ?? bundled;
   }
 
@@ -395,7 +469,10 @@ export class ModelScraperEngine {
   }
 
   public static async selectModelAndEffort(provider: ProviderId, model: string | undefined, effort: string | undefined, contents: WebContents): Promise<void> {
-    if (provider === 'chatgpt' && model && model !== 'default' && effort) {
+    const picker = model && model !== 'default' && effort ? await this.getPicker(provider) : undefined;
+    const prime = picker?.interactions?.effortOrder
+      ? picker.interactions.effortOrder === 'beforeAndAfterModel' : !!picker?.effort?.slider;
+    if (prime && effort) {
       // On a fresh composer the slider is available before entering the model
       // list. Selecting a model can leave the picker on that list.
       await this.selectEffort(provider, contents, effort).catch(() => {});
@@ -406,9 +483,7 @@ export class ModelScraperEngine {
   }
 
   public static async readEfforts(provider: ProviderId, contents: WebContents, effort?: string, onCurrent?: (effort: string) => void): Promise<Record<string, string>> {
-    const config = provider.startsWith('webview_') || provider.startsWith('custom_') || provider.startsWith('recipe_')
-      ? (await this.getCustomRecipe(provider))?.modelSelection
-      : await this.getBuiltinPicker(provider);
+    const config = await this.getPicker(provider);
     if (!config?.trigger || !config.effort) return {};
     const inspect = (select?: string, verify = false, hovered = false) => contents.executeJavaScript(`
       (async () => {
@@ -429,7 +504,7 @@ export class ModelScraperEngine {
             // The slider can render in a portal adjacent to the controlled popover.
             return Array.from(document.querySelectorAll(spec.panel)).filter(visible);
           };
-          if (!powerControls().length && config.submenu) {
+          if (!config.interactions?.effort && !powerControls().length && config.submenu) {
             const toggles = modelListToggles(menu);
             if (toggles.length === 1 && !disabled(toggles[0])) {
               toggles[0].click();
@@ -440,7 +515,7 @@ export class ModelScraperEngine {
           const candidates = powerControls();
           const controls = candidates.filter(candidate => !candidates.some(parent => parent !== candidate && parent.contains(candidate)));
           if (controls.length !== 1 || disabled(controls[0])) {
-            const current = trigger.getAttribute('data-selected-reasoning-effort');
+            const current = trigger.getAttribute(config.interactions?.effortAttribute || 'data-selected-reasoning-effort');
             const label = Object.hasOwn(spec.labels, current) && spec.labels[current];
             const modelList = choices(trigger).length > 0;
             if (!label) return { modelList };
@@ -457,7 +532,7 @@ export class ModelScraperEngine {
           return {
             slider: true,
             value: slider.getAttribute('aria-valuetext') || description.trim().match(/^(.+?), +[0-9]+ of [0-9]+/)?.[1],
-            effortId: trigger.getAttribute('data-selected-reasoning-effort'),
+            effortId: trigger.getAttribute(config.interactions?.effortAttribute || 'data-selected-reasoning-effort'),
             position: Number.parseInt(slider.getAttribute('aria-valuenow'), 10),
             minimum: Number.parseInt(slider.getAttribute('aria-valuemin'), 10),
             maximum: Number.parseInt(slider.getAttribute('aria-valuemax'), 10),
@@ -465,15 +540,13 @@ export class ModelScraperEngine {
           };
         }
         const parent = getMenu(trigger);
-        const sub = Array.from(parent?.querySelectorAll(spec.submenu) || []).filter(item =>
-          visible(item) && (!spec.submenuLabel || (item.getAttribute('aria-label') || item.textContent || '')
-            .trim().toLowerCase().startsWith(spec.submenuLabel.toLowerCase())));
+        const sub = effortParents(parent, spec);
         if (sub.length !== 1 || disabled(sub[0])) return {};
-        if (spec.submenuInput === 'hover' && !${JSON.stringify(hovered)}) {
+        if (!config.interactions?.effort && spec.submenuInput === 'hover' && !${JSON.stringify(hovered)}) {
           const rect = sub[0].getBoundingClientRect();
           return { hover: { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) } };
         }
-        if (spec.submenuInput !== 'hover' && sub[0].getAttribute('aria-expanded') !== 'true') {
+        if (!config.interactions?.effort && spec.submenuInput !== 'hover' && sub[0].getAttribute('aria-expanded') !== 'true') {
           sub[0].focus();
           sub[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
           await pause();
@@ -529,7 +602,7 @@ export class ModelScraperEngine {
       await this.dispatchPickerInput(contents, 'Input.dispatchMouseEvent', {
         type: 'mouseMoved', ...state.hover, buttons: 0,
       });
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await new Promise(resolve => setTimeout(resolve, config.interactions?.hoverDelayMs ?? 250));
       // A hover submenu may mount after the parent finishes animating.
       for (let attempt = 0; attempt < 4; attempt++) {
         const opened = await inspect(select, verify, true);
@@ -539,13 +612,22 @@ export class ModelScraperEngine {
     };
     const result: Record<string, string> = {};
     try {
-      await this.openNativePicker(config, contents);
-      let first = await inspectEffort(effort);
+      const reopens = config.interactions?.reopenAttempts ?? (config.effort.submenuInput === 'hover' ? 1 : 0);
+      const readMenu = async (verify = false) => {
+        for (let attempt = 0; attempt <= reopens; attempt++) {
+          if (attempt) await this.closeNativePicker(config, contents);
+          if (!await this.preparePicker(config, contents, 'effort')) continue;
+          const state = await inspectEffort(effort, verify);
+          if (Object.keys(state).length) return state;
+        }
+        return {};
+      };
+      let first = await readMenu();
+      if (config.interactions?.effort && !Object.keys(first).length) return {};
       if (config.effort.slider) {
         if (config.openInput === 'native' && first.modelList && !(effort && first[effort])) {
           await this.closeNativePicker(config, contents).catch(() => {});
-          await this.openNativePicker(config, contents);
-          first = await inspect(effort);
+          first = await readMenu();
         }
         for (let attempt = 0; attempt < 5 && !first.slider && !(effort && first[effort]); attempt++) {
           await new Promise(resolve => setTimeout(resolve, 200));
@@ -611,18 +693,24 @@ export class ModelScraperEngine {
       if (first[effort] === config.effort.labels[effort] && first[effort]) return { [effort]: first[effort] };
       if (first.clicked) {
         await new Promise(resolve => setTimeout(resolve, 200));
-        await this.openNativePicker(config, contents);
       }
-      const verified = await inspectEffort(effort, true);
+      const verified = await readMenu(true);
       return verified[effort] && verified[effort] === config.effort.labels[effort] ? verified : {};
     } finally {
-      await this.closeNativePicker(config, contents).catch(() => {});
+      await this.finishPicker(config, contents, true).catch(() => {});
+    }
+  }
+
+  private static async finishPicker(config: RecipeModelSelection, contents: WebContents, effort = false): Promise<void> {
+    await this.closeNativePicker(config, contents).catch(() => {});
+    if (effort || config.interactions?.models) {
       await contents.executeJavaScript(`(() => {
         ${this.pickerScript(config)}
         const trigger = getTrigger();
         if (trigger?.getAttribute('aria-expanded') === 'true') closeOpened(trigger);
-      })()`, true).catch(() => {});
+      })()`, true);
     }
+    if (contents.debugger) await this.waitForPickerTransition(config, contents);
   }
 
   private static async dispatchPickerInput(contents: WebContents, method: string, params: Record<string, unknown>): Promise<void> {
@@ -651,6 +739,7 @@ export class ModelScraperEngine {
   ): Promise<Array<{ id: string; displayName: string; requiresTier?: string }>> {
     const recipe = await this.getCustomRecipe(providerId);
     if (!recipe) return [];
+    if (recipe.modelSelection?.interactions) return this.scrapeMenu(providerId, webContents);
     const configured = (recipe.models || []).map(m => ({
       id: m.id, displayName: m.displayName, requiresTier: m.requiresTier,
     }));
@@ -726,6 +815,7 @@ export class ModelScraperEngine {
   ): Promise<boolean> {
     const recipe = await this.getCustomRecipe(providerId);
     if (!recipe?.modelSelection) return false;
+    if (recipe.modelSelection.interactions) return this.switchMenu(providerId, targetModelId, webContents);
     const target = recipe.models?.find(m => m.id === targetModelId);
     try {
       const selection = webContents.executeJavaScript(`

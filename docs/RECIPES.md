@@ -18,6 +18,7 @@ Use only services and content you are authorized to use. Any automated workflow 
 - [Field reference](#field-reference)
 - [Examples](#examples)
 - [Installation and consent](#installation-and-consent)
+- [Model picker interactions](#model-picker-interactions)
 - [Storage and versioning](#storage-and-versioning)
 - [Selector repair](#selector-repair)
 
@@ -285,6 +286,55 @@ Transgentic first uses an already available native file input. Only when no unam
 4. Click **"Export Recipe"** and install it directly into Transgentic.
 
 ---
+
+## Model picker interactions
+
+For WebViews with a menu-based model picker, use `modelSelection.interactions` to describe the steps between opening the picker and reading its choices. These steps run during background discovery and explicit selection. An updated recipe can change the sequence, control selectors, labels and wait conditions without a desktop rebuild once the desktop supports these actions. A new input method or a new kind of selection proof may still require an engine update.
+
+The following example opens a second view only if model options are absent. For reasoning levels, it hovers over the labeled parent and waits for options in the submenu that parent controls.
+
+```json
+{
+  "modelSelection": {
+    "trigger": "button[aria-label='Choose model']",
+    "openInput": "native",
+    "selectInput": "pointer",
+    "closeInput": "toggle",
+    "item": "[role='menuitemradio'][data-model-id]",
+    "effort": {
+      "submenu": "[role='menuitem'][aria-haspopup='menu']",
+      "submenuLabel": "Thinking level",
+      "submenuInput": "hover",
+      "item": "[role='menuitemradio']",
+      "labels": { "low": "Low", "medium": "Medium", "high": "High" }
+    },
+    "interactions": {
+      "ready": "expanded",
+      "models": [
+        { "action": "click", "selector": ".show-models", "unlessVisible": "[data-model-id]" },
+        { "action": "waitFor", "selector": "[role='menuitemradio'][data-model-id]" }
+      ],
+      "effort": [
+        { "action": "hover", "selector": "[aria-haspopup='menu']", "labelPrefix": "Thinking level" },
+        { "action": "waitFor", "scope": "submenu", "selector": "[role='menuitemradio']" }
+      ],
+      "effortOrder": "afterModel",
+      "reopenAttempts": 1,
+      "stepTimeoutMs": 1500,
+      "closeTimeoutMs": 600,
+      "hoverDelayMs": 250
+    }
+  }
+}
+```
+
+- Each optional sequence accepts one to six ordered steps. Use CSS selectors relative to the current picker. The trigger must identify its menu with `aria-controls` or be expanded with a single visible menu or listbox. The default scope is `menu`. Scope `submenu` requires a unique effort parent with `aria-controls`.
+- `waitFor` accepts one or more visible matches. `click` and `hover` require a single visible enabled match. `labelPrefix` filters by accessible label or text, ignoring case. `unlessVisible` skips a step when a matching element is already visible in that scope. Use it to make navigation safe to repeat on verification. Keep prompt submission and account actions out of picker steps.
+- `ready` controls native opening. Use `expanded` for an intermediate panel or `choices` when the first view contains model items. By default toggle pickers wait for choices. `stepTimeoutMs` accepts 100–4000 (default 1500), `closeTimeoutMs` accepts 0–2000 (default 600 for toggle, otherwise 0), and `hoverDelayMs` accepts 0–1000 (default 250). `reopenAttempts` allows 0–2 retries for an unreadable effort menu, defaulting to one for hover and zero otherwise.
+- `effortOrder` accepts `afterModel` or `beforeAndAfterModel`. The latter primes a slider that may disappear on the model list. The engine always verifies the requested level after model selection. Slider recipes default to priming. Use `effortAttribute` for a committed level ID on a trigger's `data-*` or `aria-*` attribute. The default is `data-selected-reasoning-effort`. Use `selectedSelector` for an additional CSS marker on the selected option. Keep it specific to the selected state.
+- Keep existing picker fields for older desktop versions. A sequence overrides the corresponding legacy navigation. Without `interactions`, existing menu and custom card recipes retain their original paths. Adding `interactions` to a custom WebView opts into menu controls. Leave it out for card grids with tabs, scrolling or confirmation dialogs.
+
+After editing, restart development and check the **Develop** badge. Test discovery with the picker open and closed. Switch to another model and level, reopen the menu to confirm both, then restore the original selection. Test a missing or disabled option and confirm that the request stops before submission. Publish the desktop with the new interpreter before relying on these fields in independent recipe releases.
 
 ## Storage and versioning
 

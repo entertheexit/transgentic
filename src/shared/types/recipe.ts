@@ -4,6 +4,7 @@
  * and built-in provider definitions.
  */
 
+import { validatePickerInteractions, type PickerInteractions } from './pickerInteractions.js';
 import { validateGeneration, type RecipeGeneration } from '../media.js';
 export type RecipeAuthStrategy = 'cookie_sync';
 
@@ -218,6 +219,7 @@ export interface CustomRecipeModelDef {
 
 /** Site-specific model controls are supplied by the recipe, never inferred from a provider catalog. */
 export interface RecipeModelSelection {
+  interactions?: PickerInteractions;
   effort?: {
     submenu?: string;
     submenuLabel?: string;
@@ -758,6 +760,31 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
     }
   }
 
+  const interactions = validatePickerInteractions(raw.modelSelection?.interactions, errors);
+  if (interactions) {
+    const picker = raw.modelSelection;
+    if (typeof picker.trigger !== 'string' || !picker.trigger.trim() ||
+        typeof picker.item !== 'string' || !picker.item.trim()) {
+      errors.push('Picker interactions require trigger and item selectors.');
+    }
+    const spec = picker.effort;
+    const nonempty = (value: unknown) => typeof value === 'string' && !!value.trim();
+    if (interactions.effort) {
+      const labels = spec?.labels;
+      const controls = spec?.slider
+        ? nonempty(spec.slider) && nonempty(spec.panel)
+        : nonempty(spec?.submenu) && nonempty(spec?.item);
+      if (!controls || !labels || typeof labels !== 'object' || Array.isArray(labels) ||
+          !Object.keys(labels).length || !Object.values(labels).every(nonempty)) {
+        errors.push('Effort steps require labeled slider or submenu controls.');
+      }
+    }
+    const steps = [...(interactions.models ?? []), ...(interactions.effort ?? [])];
+    if (steps.some(step => step.scope === 'submenu') && !nonempty(spec?.submenu)) {
+      errors.push('Submenu steps require an effort submenu selector.');
+    }
+  }
+
   if (errors.length > 0) {
     return { valid: false, errors };
   }
@@ -780,6 +807,7 @@ export function validateCustomRecipe(raw: any): { valid: boolean; errors: string
       ? { disclaimerAcceptance: { version: raw.disclaimerAcceptance.version, text: raw.disclaimerAcceptance.text, acceptedAt: raw.disclaimerAcceptance.acceptedAt } } : {}),
     ...(raw.modelSelection && typeof raw.modelSelection.item === 'string' && raw.modelSelection.item.trim()
       ? { modelSelection: {
+          ...(interactions ? { interactions } : {}),
           ...Object.fromEntries(Object.entries(raw.modelSelection).filter(([key, value]) =>
             ['trigger', 'item', 'name', 'activeLabel', 'activeItem', 'submenu', 'namePattern', 'disabledText', 'openInput', 'openObstructionDismiss', 'closeInput', 'selectInput', 'idAttribute', 'tier', 'tabs', 'confirm', 'confirmText', 'close', 'scrollContainer'].includes(key) && typeof value === 'string'
           ).map(([key, value]) => [key, (value as string).trim()])),

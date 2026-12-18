@@ -175,6 +175,7 @@ describe('Built-in web model controls', () => {
     let hovered = false;
     const submenu = {
       textContent: 'Thinking level',
+      querySelector: () => null,
       getClientRects: () => [1],
       getBoundingClientRect: () => ({ x: 10, y: 20, width: 40, height: 20 }),
       getAttribute: (key: string) => key === 'aria-controls' ? 'levels' : null,
@@ -193,7 +194,18 @@ describe('Built-in web model controls', () => {
       querySelectorAll: () => [],
       matches: () => false,
     };
-    const parent = { getClientRects: () => [1], querySelectorAll: () => [submenu] };
+    const model = {
+      textContent: '4 Neon',
+      getClientRects: () => [1],
+      getAttribute: () => null,
+      querySelector: () => ({ textContent: '4 Neon' }),
+    };
+    // The trigger expands before the model menu is populated.
+    let menuReads = 0;
+    const parent = {
+      getClientRects: () => [1],
+      querySelectorAll: () => ++menuReads === 1 ? [] : [model, submenu],
+    };
     const levels = { getClientRects: () => hovered ? [1] : [], querySelectorAll: () => [low] };
     const view = webview({
       getElementById: (key: string) => key === 'models' ? parent : levels,
@@ -204,6 +216,7 @@ describe('Built-in web model controls', () => {
     const selected = vi.fn();
 
     expect(await ModelScraperEngine.readEfforts('gemini', view, undefined, selected)).toEqual({ low: 'Low' });
+    expect(menuReads).toBeGreaterThanOrEqual(3);
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 30, y: 30, buttons: 0 });
     expect(submenu.click).not.toHaveBeenCalled();
     expect(selected).toHaveBeenCalledExactlyOnceWith('low');
@@ -394,6 +407,105 @@ describe('Recipe-driven custom model controls', () => {
       response: { container: '.answer', modes: { text: { enabled: true } } },
       models: [{ id: 'model-a', displayName: 'Model A' }],
     };
+  });
+
+  it('uses ordered recipe steps for discovery and switching, skipping an already open list', async () => {
+    const interactions = {
+      models: [
+        { action: 'click', selector: '.more', unlessVisible: '.option' },
+        { action: 'waitFor', selector: '.option' },
+      ],
+      selectedSelector: '.current',
+      stepTimeoutMs: 100,
+    };
+    state.recipe.modelSelection = { trigger: '.open', item: '.option', interactions };
+    const parsed = validateCustomRecipe(state.recipe);
+    expect(parsed.recipe?.modelSelection?.interactions).toEqual(interactions);
+    state.recipe = parsed.recipe;
+    let showingChoices = false;
+    let active = false;
+    const visible = { getClientRects: () => [1], closest: () => null };
+    const trigger = {
+      ...visible,
+      getAttribute: (key: string) => key === 'aria-controls' ? 'owned' : 'true',
+    };
+    const more = {
+      ...visible, matches: () => false, click: vi.fn(() => { showingChoices = true; }),
+    };
+    const choice = {
+      ...visible, textContent: 'Model A', getAttribute: () => null,
+      matches: (selector: string) => active && selector === '.current',
+      click: vi.fn(() => { active = true; }),
+    };
+    const menu = {
+      ...visible,
+      querySelectorAll: (selector: string) => {
+        if (selector === '.option') return showingChoices ? [choice] : [];
+        return selector === '.more' ? [more] : [];
+      },
+    };
+    const view = webview({
+      getElementById: (id: string) => id === 'owned' ? menu : null,
+      querySelectorAll: (selector: string) => selector === '.open' ? [trigger] : [],
+      dispatchEvent: () => {},
+    });
+    expect(await ModelScraperEngine.discoverModels('custom_example', view, true))
+      .toEqual([{ id: 'model-a', displayName: 'Model A' }]);
+    await ModelScraperEngine.selectRequestedModel('custom_example', 'model-a', view);
+    expect(more.click).toHaveBeenCalledTimes(1);
+    expect(choice.click).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not act on ambiguous menu controls or proceed after a failed readiness check', async () => {
+    const click = vi.fn();
+    const control = { getClientRects: () => [1], matches: () => false, click, closest: () => null };
+    const trigger = { ...control, getAttribute: (key: string) => key === 'aria-controls' ? 'owned' : 'true' };
+    const menu = {
+      ...control, querySelectorAll: (selector: string) => selector === '.more' ? [control, control] : [],
+    };
+    const view = webview({
+      getElementById: () => menu,
+      querySelectorAll: (selector: string) => selector === '.open' ? [trigger] : [control],
+      dispatchEvent: () => {},
+    });
+    for (const first of [{ action: 'click', selector: '.more' }, { action: 'waitFor', selector: '.missing' }]) {
+      state.recipe.modelSelection = {
+        trigger: '.open', item: '.option',
+        interactions: { models: [first, { action: 'click', selector: '.next' }], stepTimeoutMs: 100 },
+      };
+      await expect(ModelScraperEngine.selectRequestedModel('custom_example', 'model-a', view))
+        .rejects.toThrow('not submitted');
+    }
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { models: [{ action: 'script', selector: '.open' }] },
+    { models: [{ action: 'click', selector: '  ' }] },
+    { models: [{ action: 'hover', selector: '.option', scope: 'document' }] },
+    { models: Array(7).fill({ action: 'click', selector: '.open' }) },
+    { effort: [{ action: 'waitFor', selector: '.level' }] },
+    { ready: 'anything' }, { reopenAttempts: 3 }, { closeTimeoutMs: -1 }, { stepTimeoutMs: 50000 },
+    { effortOrder: 'skipVerification' }, { ignoreErrors: true },
+  ])('rejects invalid interaction declarations %j', interactions => {
+    state.recipe.modelSelection = { trigger: '.open', item: '.option', interactions };
+    expect(validateCustomRecipe(state.recipe).valid).toBe(false);
+  });
+
+  it('lets a recipe change effort order while always verifying after the model', async () => {
+    const order: string[] = [];
+    const select = vi.spyOn(ModelScraperEngine, 'selectRequestedModel').mockImplementation(async () => { order.push('model'); });
+    const effort = vi.spyOn(ModelScraperEngine, 'selectEffort').mockImplementation(async () => { order.push('level'); });
+    try {
+      for (const effortOrder of ['afterModel', 'beforeAndAfterModel']) {
+        state.recipe.modelSelection = { trigger: '.open', item: '.option', interactions: { effortOrder } };
+        await ModelScraperEngine.selectModelAndEffort('custom_example', 'model-a', 'low', webview());
+      }
+      expect(order).toEqual(['model', 'level', 'level', 'model', 'level']);
+    } finally {
+      select.mockRestore();
+      effort.mockRestore();
+    }
   });
 
   it('returns only the recipe catalog without querying unrelated DOM when controls are absent', async () => {
